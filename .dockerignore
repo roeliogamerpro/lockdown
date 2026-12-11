@@ -5,4 +5,5 @@ node_modules
 agent
 *.md
 streamdeck
-home
+home/config.json
+home/state.json

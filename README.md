@@ -91,11 +91,14 @@ comes back on.
 It has to run on something that stays on and is on the home network: WiZ only works there, and it switches the
 socket after the PC is off. Python's standard library only.
 
-1. Website → **Devices → Add**, type "Home service". Copy the token.
-2. On spectre: copy the `home/` folder, then `cp config.example.json config.json` and fill in the token (lamp and
-   socket addresses are already in the example).
-3. `python3 lockdown_home.py test`: every device reports its state and the lamp blinks once.
-4. `sudo sh install.sh`: installs it as a systemd service. Logs: `journalctl -u lockdown-home -f`.
+**As a Cloudbase worker (how it runs now):** a Background Worker app `lockdown-home` from this same repository,
+on the **Spectre** node, with outgoing connections allowed to the local network and these variables:
+`LOCKDOWN_ROLE=home`, `LOCKDOWN_TOKEN=<device token>`, `WIZ_LAMPS=192.168.178.51`, `WIZ_PLUGS=192.168.178.94`.
+The image is the same as the site's; `LOCKDOWN_ROLE=home` makes it run the home service instead.
+
+**Or by hand on spectre:** copy the `home/` folder, `cp config.example.json config.json`, fill in the token, try
+`python3 lockdown_home.py test` (every device reports its state, the lamp blinks once), then `sudo sh install.sh`
+(systemd service; logs with `journalctl -u lockdown-home -f`).
 
 ## Stream Deck
 

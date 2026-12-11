@@ -54,7 +54,11 @@ def load_config() -> dict:
             if os.environ.get(name):
                 config[key] = int(os.environ[name])
     else:
-        raise SystemExit(f"Missing {CONFIG_PATH} (or the LOCKDOWN_TOKEN environment variable).")
+        # On Cloudbase: wait instead of crashing, until the variable is set and the worker restarted.
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", stream=sys.stdout)
+        log.error("No config.json and no LOCKDOWN_TOKEN environment variable: waiting.")
+        while True:
+            time.sleep(3600)
     config["server"] = config["server"].rstrip("/")
     config.setdefault("lamps", [])
     config.setdefault("plugs", [])
