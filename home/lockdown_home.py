@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import socket
 import sys
 import threading
@@ -30,16 +31,30 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 CONFIG_PATH = HERE / "config.json"
-STATE_PATH = HERE / "state.json"  # what was done per night, so a restart in the night carries on correctly
+# What was done per night, so a restart in the night carries on correctly (on Cloudbase: a path on a lasting disk).
+STATE_PATH = Path(os.environ.get("LOCKDOWN_STATE", HERE / "state.json"))
 
 WIZ_PORT = 38899
 log = logging.getLogger("lockdown-home")
 
 
 def load_config() -> dict:
-    if not CONFIG_PATH.exists():
-        raise SystemExit(f"Missing {CONFIG_PATH}. Copy config.example.json and fill it in.")
-    config = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    """config.json next to this file, or else environment variables (for running as a Cloudbase worker)."""
+    if CONFIG_PATH.exists():
+        config = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    elif os.environ.get("LOCKDOWN_TOKEN"):
+        split = lambda name: [x.strip() for x in os.environ.get(name, "").split(",") if x.strip()]
+        config = {
+            "server": os.environ.get("LOCKDOWN_SERVER", "https://lockdown.eeuwen.com"),
+            "token": os.environ["LOCKDOWN_TOKEN"],
+            "lamps": split("WIZ_LAMPS"),
+            "plugs": split("WIZ_PLUGS"),
+        }
+        for key, name in (("dim_minutes", "DIM_MINUTES"), ("plug_off_after_minutes", "PLUG_OFF_AFTER_MINUTES")):
+            if os.environ.get(name):
+                config[key] = int(os.environ[name])
+    else:
+        raise SystemExit(f"Missing {CONFIG_PATH} (or the LOCKDOWN_TOKEN environment variable).")
     config["server"] = config["server"].rstrip("/")
     config.setdefault("lamps", [])
     config.setdefault("plugs", [])

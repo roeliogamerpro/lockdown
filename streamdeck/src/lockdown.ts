@@ -45,8 +45,9 @@ class LockdownConnection {
 		for (const listener of this.listeners) listener();
 	}
 
+	/** Empty means the usual address, so only the token has to be filled in. */
 	get server() {
-		return (this.settings.server ?? "").trim().replace(/\/+$/, "");
+		return ((this.settings.server ?? "").trim() || "https://lockdown.eeuwen.com").replace(/\/+$/, "");
 	}
 
 	configure(settings: GlobalSettings) {

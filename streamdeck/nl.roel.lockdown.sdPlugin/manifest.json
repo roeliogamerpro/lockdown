@@ -9,8 +9,15 @@
 			"Icon": "imgs/actions/timer/icon",
 			"Tooltip": "Shows the session timer, breaks and the bedtime warning. Press to start a session.",
 			"PropertyInspectorPath": "ui/timer.html",
-			"Controllers": ["Keypad"],
-			"States": [{ "Image": "imgs/actions/timer/key", "ShowTitle": false }]
+			"Controllers": [
+				"Keypad"
+			],
+			"States": [
+				{
+					"Image": "imgs/actions/timer/key",
+					"ShowTitle": false
+				}
+			]
 		}
 	],
 	"Category": "Lockdown",
@@ -19,11 +26,22 @@
 	"Description": "Focus sessions and bedtime from Lockdown on your Stream Deck.",
 	"Icon": "imgs/plugin/marketplace",
 	"SDKVersion": 3,
-	"Software": { "MinimumVersion": "7.1" },
+	"Software": {
+		"MinimumVersion": "7.1"
+	},
 	"OS": [
-		{ "Platform": "mac", "MinimumVersion": "12" },
-		{ "Platform": "windows", "MinimumVersion": "10" }
+		{
+			"Platform": "mac",
+			"MinimumVersion": "12"
+		},
+		{
+			"Platform": "windows",
+			"MinimumVersion": "10"
+		}
 	],
-	"Nodejs": { "Version": "24", "Debug": "enabled" },
+	"Nodejs": {
+		"Version": "24",
+		"Debug": "enabled"
+	},
 	"UUID": "nl.roel.lockdown"
 }
