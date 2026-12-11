@@ -10,10 +10,14 @@ export const metadata: Metadata = { title: "Locked" };
 /**
  * The page the PC agent shows full screen in desk mode: timer plus study helper.
  * Opened with the PC's device token in the address, because the agent's window has no login cookie.
- * `?screen=extra` is the plain version for the other monitors.
+ * `?screen=extra` is the plain version for the other monitors, `?screen=warning` the small bedtime warning.
  */
-export default async function LockPage({ searchParams }: { searchParams: Promise<{ token?: string; screen?: string }> }) {
-  const { token, screen } = await searchParams;
+export default async function LockPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ token?: string; screen?: string; claude?: string }>;
+}) {
+  const { token, screen, claude } = await searchParams;
   const [device] = token ? await db.select({ id: devices.id }).from(devices).where(eq(devices.tokenHash, hashToken(token))) : [];
   if (!device || !token) {
     return (
@@ -22,5 +26,12 @@ export default async function LockPage({ searchParams }: { searchParams: Promise
       </main>
     );
   }
-  return <LockScreen token={token} extraScreen={screen === "extra"} />;
+  // `claude=window`: the agent shows claude.ai in its own window next to this one, so no chat here.
+  return (
+    <LockScreen
+      token={token}
+      screen={screen === "extra" || screen === "warning" ? screen : "main"}
+      claudeWindow={claude === "window"}
+    />
+  );
 }

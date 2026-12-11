@@ -1,4 +1,4 @@
-import { date, integer, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { date, integer, jsonb, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
 
 /** Browser sessions of the one user (cookie login). Only a hash of the token is stored. */
 export const loginSessions = pgTable("login_sessions", {
@@ -31,7 +31,15 @@ export const focusSessions = pgTable("focus_sessions", {
   /** Set when the session is over, whether it was finished or given up. */
   endedAt: timestamp("ended_at", { withTimezone: true }),
   result: text("result").$type<Result>().notNull().default("running"),
+  /** Pomodoro: focus minutes per round, break minutes in between, number of rounds. Null = one block. */
+  workMinutes: integer("work_minutes"),
+  breakMinutes: integer("break_minutes"),
+  rounds: integer("rounds"),
+  /** Why a session was given up: on purpose, or the phone app was left (Forest-style). */
+  endReason: text("end_reason").$type<EndReason>(),
 });
+
+export type EndReason = "gave_up" | "left_app";
 
 export type Mode = "pc" | "desk";
 export type Result = "running" | "completed" | "gave_up";
@@ -54,3 +62,26 @@ export const chatMessages = pgTable("chat_messages", {
   content: text("content").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+/** Small settings stored as JSON, one row per setting (for now: "bedtime"). */
+export const settings = pgTable("settings", {
+  key: text("key").primaryKey(),
+  value: jsonb("value").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
+ * One row per night (the date of the evening). Written when the night's warning starts, so a later change to the
+ * schedule doesn't rewrite the past, and when you skip a night or unlock early.
+ */
+export const bedtimeNights = pgTable("bedtime_nights", {
+  night: date("night", { mode: "string" }).primaryKey(),
+  targetAt: timestamp("target_at", { withTimezone: true }).notNull(),
+  unlockAt: timestamp("unlock_at", { withTimezone: true }).notNull(),
+  graceMinutes: integer("grace_minutes").notNull(),
+  /** scheduled: normal night · skipped: turned off for this night in advance · unlocked: unlocked early */
+  status: text("status").$type<NightStatus>().notNull().default("scheduled"),
+  unlockedAt: timestamp("unlocked_at", { withTimezone: true }),
+});
+
+export type NightStatus = "scheduled" | "skipped" | "unlocked";

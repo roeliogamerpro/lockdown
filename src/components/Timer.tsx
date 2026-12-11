@@ -1,5 +1,6 @@
 "use client";
 
+import { phaseAt } from "@/lib/pomodoro";
 import type { LiveSession } from "./useLive";
 
 export function formatClock(ms: number) {
@@ -11,37 +12,55 @@ export function formatClock(ms: number) {
   return `${h ? `${h}:` : ""}${mm}:${String(s).padStart(2, "0")}`;
 }
 
-/** Ring that empties as the session runs, with the time left in the middle. */
+/** The phase right now, worked out in the browser so the countdown switches to the break on the second. */
+export function currentPhase(session: LiveSession, now: number) {
+  return phaseAt(new Date(session.startedAt).getTime(), new Date(session.endsAt).getTime(), session.pomodoro, now);
+}
+
+/** Ring that empties during the current focus block or break, with the time left in the middle. */
 export function Timer({ session, now, size = 260 }: { session: LiveSession; now: number; size?: number }) {
-  const start = new Date(session.startedAt).getTime();
-  const end = new Date(session.endsAt).getTime();
-  const left = end - now;
-  const progress = Math.min(1, Math.max(0, (now - start) / (end - start)));
+  const phase = currentPhase(session, now);
+  const isBreak = phase.kind === "break";
+  const progress = Math.min(1, Math.max(0, (now - phase.startsAt) / (phase.endsAt - phase.startsAt)));
   const stroke = 10;
   const r = (size - stroke) / 2;
   const c = 2 * Math.PI * r;
+  const label = isBreak
+    ? "Message break"
+    : session.pomodoro
+      ? `Focus · round ${phase.round}/${phase.rounds}`
+      : session.mode === "pc"
+        ? "PC mode"
+        : "Desk mode";
 
   return (
-    <div className="relative" style={{ width: size, height: size }}>
-      <svg width={size} height={size} className="-rotate-90">
-        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="currentColor" strokeWidth={stroke} className="text-zinc-800" />
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={r}
-          fill="none"
-          stroke="currentColor"
-          strokeWidth={stroke}
-          strokeLinecap="round"
-          strokeDasharray={c}
-          strokeDashoffset={c * progress}
-          className="text-accent-500 transition-[stroke-dashoffset] duration-1000 ease-linear"
-        />
-      </svg>
-      <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <span className="font-mono text-5xl font-semibold tabular-nums">{formatClock(left)}</span>
-        <span className="mt-2 text-xs tracking-widest text-zinc-400 uppercase">{session.mode === "pc" ? "PC mode" : "Desk mode"}</span>
+    <div className="flex flex-col items-center gap-3">
+      <div className="relative" style={{ width: size, height: size }}>
+        <svg width={size} height={size} className="-rotate-90">
+          <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="currentColor" strokeWidth={stroke} className="text-zinc-800" />
+          <circle
+            cx={size / 2}
+            cy={size / 2}
+            r={r}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={stroke}
+            strokeLinecap="round"
+            strokeDasharray={c}
+            strokeDashoffset={c * progress}
+            className={`${isBreak ? "text-amber-400" : "text-accent-500"} transition-[stroke-dashoffset] duration-1000 ease-linear`}
+          />
+        </svg>
+        <div className="absolute inset-0 flex flex-col items-center justify-center">
+          <span className="font-mono text-5xl font-semibold tabular-nums">{formatClock(phase.endsAt - now)}</span>
+          <span className={`mt-2 text-xs tracking-widest uppercase ${isBreak ? "text-amber-300" : "text-zinc-400"}`}>{label}</span>
+        </div>
       </div>
+      {session.pomodoro && (
+        <span className="text-xs text-zinc-500">
+          {isBreak ? "Messages are allowed. " : ""}Session ends in {formatClock(new Date(session.endsAt).getTime() - now)}
+        </span>
+      )}
     </div>
   );
 }

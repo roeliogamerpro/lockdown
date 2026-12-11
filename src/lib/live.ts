@@ -2,7 +2,9 @@ import "server-only";
 import { EventEmitter } from "node:events";
 import { and, desc, eq, lte } from "drizzle-orm";
 import { db } from "@/db";
-import { focusSessions, type Mode } from "@/db/schema";
+import { focusSessions, type EndReason, type Mode } from "@/db/schema";
+import { currentBedtime, type BedtimeLive } from "./bedtime";
+import { phaseAt, totalMinutes, type Phase, type PomodoroPlan } from "./pomodoro";
 
 /**
  * What every device needs to know: is there a session, which mode, until when, which sites.
@@ -18,12 +20,22 @@ export type LiveState = {
     startedAt: string;
     endsAt: string;
     plannedMinutes: number;
+    pomodoro: PomodoroPlan | null;
+    /** Focus or message break right now (with Pomodoro), so devices know what to lock. */
+    phase: { kind: Phase["kind"]; round: number; rounds: number; endsAt: string };
   };
+  /** Bedtime: "warning" in the minutes before it, "locked" from the bedtime until the unlock moment. */
+  bedtime: BedtimeLive;
   /** So a device can correct for its own clock being off. */
   serverTime: string;
 };
 
-const globalForBus = globalThis as unknown as { lockdownBus?: EventEmitter; lockdownTimer?: NodeJS.Timeout };
+const globalForBus = globalThis as unknown as {
+  lockdownBus?: EventEmitter;
+  lockdownTimer?: NodeJS.Timeout;
+  lockdownTicker?: NodeJS.Timeout;
+  lockdownLastKey?: string;
+};
 const bus = globalForBus.lockdownBus ?? new EventEmitter();
 bus.setMaxListeners(100);
 globalForBus.lockdownBus = bus;
@@ -39,6 +51,7 @@ async function finishExpired() {
 }
 
 export async function getState(): Promise<LiveState> {
+  startTicker();
   await finishExpired();
   const [running] = await db
     .select()
@@ -46,35 +59,81 @@ export async function getState(): Promise<LiveState> {
     .where(eq(focusSessions.result, "running"))
     .orderBy(desc(focusSessions.startedAt))
     .limit(1);
+  let session: LiveState["session"] = null;
+  if (running) {
+    const pomodoro =
+      running.workMinutes && running.breakMinutes !== null && running.rounds
+        ? { workMinutes: running.workMinutes, breakMinutes: running.breakMinutes, rounds: running.rounds }
+        : null;
+    const phase = phaseAt(running.startedAt.getTime(), running.endsAt.getTime(), pomodoro, Date.now());
+    session = {
+      id: running.id,
+      mode: running.mode,
+      task: running.task,
+      allowedSites: running.allowedSites,
+      startedAt: running.startedAt.toISOString(),
+      endsAt: running.endsAt.toISOString(),
+      plannedMinutes: running.plannedMinutes,
+      pomodoro,
+      phase: { kind: phase.kind, round: phase.round, rounds: phase.rounds, endsAt: new Date(phase.endsAt).toISOString() },
+    };
+  }
   return {
-    session: running
-      ? {
-          id: running.id,
-          mode: running.mode,
-          task: running.task,
-          allowedSites: running.allowedSites,
-          startedAt: running.startedAt.toISOString(),
-          endsAt: running.endsAt.toISOString(),
-          plannedMinutes: running.plannedMinutes,
-        }
-      : null,
+    session,
+    bedtime: await currentBedtime(),
     serverTime: new Date().toISOString(),
   };
+}
+
+/** What makes a device act differently. When this changes, everyone gets the new state. */
+function stateKey(state: LiveState) {
+  const { phase, night, status, targetAt, unlockAt } = state.bedtime;
+  const s = state.session;
+  return JSON.stringify([s?.id ?? null, s?.phase.kind, s?.phase.round, phase, night, status, targetAt, unlockAt]);
+}
+
+/**
+ * Bedtime phases change with the clock, not with a request. Every 15 seconds the state is compared with what was
+ * sent last, and sent again when the warning starts, the lock starts or it ends.
+ */
+function startTicker() {
+  if (globalForBus.lockdownTicker) return;
+  globalForBus.lockdownTicker = setInterval(async () => {
+    try {
+      const state = await getState();
+      if (stateKey(state) !== globalForBus.lockdownLastKey) {
+        globalForBus.lockdownLastKey = stateKey(state);
+        bus.emit("state", state);
+        scheduleEnd(state);
+      }
+    } catch (error) {
+      console.error("[ticker]", error);
+    }
+  }, 15_000);
 }
 
 /** Sends the current state to every connected device. */
 export async function broadcast() {
   const state = await getState();
+  globalForBus.lockdownLastKey = stateKey(state);
   bus.emit("state", state);
   scheduleEnd(state);
   return state;
 }
 
-/** Ends the session on time even when nobody asks for the state. */
+/**
+ * Sends the new state at the exact moment something changes: a break starts or ends, the session ends,
+ * the bedtime warning or lock starts or ends. (The 15-second ticker is the safety net.)
+ */
 function scheduleEnd(state: LiveState) {
   if (globalForBus.lockdownTimer) clearTimeout(globalForBus.lockdownTimer);
-  if (!state.session) return;
-  const ms = Math.max(0, new Date(state.session.endsAt).getTime() - Date.now()) + 500;
+  const { bedtime, session } = state;
+  const moments = [session?.phase.endsAt, session?.endsAt, bedtime.warnAt, bedtime.targetAt, bedtime.unlockAt]
+    .filter((t): t is string => Boolean(t))
+    .map((t) => new Date(t).getTime())
+    .filter((t) => t > Date.now());
+  if (!moments.length) return;
+  const ms = Math.min(...moments) - Date.now() + 300;
   globalForBus.lockdownTimer = setTimeout(() => void broadcast().catch(console.error), Math.min(ms, 2 ** 31 - 1));
 }
 
@@ -83,27 +142,36 @@ export function onState(listener: (state: LiveState) => void) {
   return () => bus.off("state", listener);
 }
 
-export async function startSession(input: { mode: Mode; minutes: number; task: string; allowedSites: string[] }) {
+export async function startSession(input: { mode: Mode; minutes: number; task: string; allowedSites: string[]; pomodoro: PomodoroPlan | null }) {
   const current = await getState();
   if (current.session) return { error: "A session is already running" as const };
+  if (current.bedtime.phase === "locked") return { error: "It's bedtime. Go to sleep." as const };
   const now = new Date();
+  // With Pomodoro the length follows from the rounds; plannedMinutes stays the focus time (breaks don't count).
+  const plan = input.pomodoro && input.pomodoro.rounds > 1 ? input.pomodoro : null;
+  const length = plan ? totalMinutes(plan) : input.pomodoro ? input.pomodoro.workMinutes : input.minutes;
+  const focus = plan ? plan.rounds * plan.workMinutes : length;
   await db.insert(focusSessions).values({
     mode: input.mode,
     task: input.task,
-    allowedSites: input.mode === "pc" ? input.allowedSites : [],
-    plannedMinutes: input.minutes,
+    // claude.ai is always allowed, so you can ask Claude for help with your own subscription.
+    allowedSites: input.mode === "pc" ? [...new Set([...input.allowedSites, "claude.ai"])] : [],
+    plannedMinutes: focus,
     startedAt: now,
-    endsAt: new Date(now.getTime() + input.minutes * 60_000),
+    endsAt: new Date(now.getTime() + length * 60_000),
+    workMinutes: plan?.workMinutes ?? null,
+    breakMinutes: plan?.breakMinutes ?? null,
+    rounds: plan?.rounds ?? null,
   });
   return { state: await broadcast() };
 }
 
-/** Stopping early counts as giving up, just like a dead tree in Forest. */
-export async function giveUp() {
+/** Stopping early counts as giving up, just like a dead tree in Forest. `left_app`: the phone app was left. */
+export async function giveUp(reason: EndReason = "gave_up") {
   await finishExpired();
   await db
     .update(focusSessions)
-    .set({ result: "gave_up", endedAt: new Date() })
+    .set({ result: "gave_up", endedAt: new Date(), endReason: reason })
     .where(eq(focusSessions.result, "running"));
   return broadcast();
 }

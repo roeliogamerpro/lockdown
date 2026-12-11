@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import { BedtimeCard, BedtimeResult } from "@/components/BedtimeCard";
 import { Chat } from "@/components/Chat";
 import { HoldButton } from "@/components/HoldButton";
 import { Timer } from "@/components/Timer";
@@ -31,10 +32,10 @@ export function Dashboard({ initialState, initialHistory }: { initialState: Live
     if (res.ok) setHistory(await res.json());
   }, []);
 
-  // Session started or ended: the history and the chat belong to a different session now.
+  // Session started or ended, or the bedtime changed: refresh the history.
   useEffect(() => {
     void refresh();
-  }, [session?.id, refresh]);
+  }, [session?.id, state?.bedtime.status, state?.bedtime.phase, refresh]);
 
   async function giveUp() {
     await fetch("/api/session", { method: "DELETE" });
@@ -46,6 +47,8 @@ export function Dashboard({ initialState, initialHistory }: { initialState: Live
   }
 
   const today = history.days[0];
+  const judged = history.days.map((d) => d.bedtime).filter((b) => b && ["made", "missed", "unlocked"].includes(b.result));
+  const made = judged.filter((b) => b?.result === "made").length;
   const maxFocus = Math.max(60, ...history.days.map((d) => d.focusMinutes));
 
   return (
@@ -59,6 +62,7 @@ export function Dashboard({ initialState, initialHistory }: { initialState: Live
           />
         </div>
         <nav className="flex gap-2">
+          <Link href="/settings" className="btn-ghost">Bedtime</Link>
           <Link href="/devices" className="btn-ghost">Devices</Link>
           <button onClick={logout} className="btn-ghost">Log out</button>
         </nav>
@@ -81,16 +85,23 @@ export function Dashboard({ initialState, initialHistory }: { initialState: Live
         </section>
 
         <section className="card flex h-[560px] flex-col">
-          <h2 className="mb-3 text-sm font-medium text-zinc-300">Study helper</h2>
+          <h2 className="mb-3 text-sm font-medium text-zinc-300">Claude</h2>
           <Chat sessionId={session?.id ?? null} className="flex-1" />
         </section>
       </div>
 
-      <section className="mt-4 grid grid-cols-2 gap-4 md:grid-cols-4">
+      {state && (
+        <section className="mt-4">
+          <BedtimeCard bedtime={state.bedtime} now={now} />
+        </section>
+      )}
+
+      <section className="mt-4 grid grid-cols-2 gap-4 md:grid-cols-5">
         <Tile label="Focus today" value={hoursMinutes(today.focusMinutes)} sub={`${today.completed} done · ${today.gaveUp} given up`} />
         <Tile label="Steps today" value={number(today.steps)} />
         <Tile label="Calories today" value={today.calories === null ? "–" : `${number(today.calories)} kcal`} />
         <Tile label="Sleep last night" value={hoursMinutes(today.sleepMinutes)} />
+        <Tile label="Bedtimes made" value={judged.length ? `${made} / ${judged.length}` : "–"} sub="last two weeks" />
       </section>
 
       <section className="card mt-4 overflow-x-auto">
@@ -100,6 +111,7 @@ export function Dashboard({ initialState, initialHistory }: { initialState: Live
             <tr>
               <th className="py-2 pr-4 font-medium">Day</th>
               <th className="py-2 pr-4 font-medium">Focus</th>
+              <th className="py-2 pr-4 font-medium" title="The bedtime of the night before">Bedtime</th>
               <th className="py-2 pr-4 font-medium">Sleep</th>
               <th className="py-2 pr-4 text-right font-medium">Steps</th>
               <th className="py-2 text-right font-medium">Calories</th>
@@ -117,6 +129,7 @@ export function Dashboard({ initialState, initialHistory }: { initialState: Live
                     <span className="text-xs whitespace-nowrap text-zinc-400">{d.focusMinutes ? hoursMinutes(d.focusMinutes) : ""}</span>
                   </div>
                 </td>
+                <td className="py-2 pr-4">{d.bedtime ? <BedtimeResult result={d.bedtime.result} lateBy={d.bedtime.lateBy} /> : <span className="text-zinc-600">–</span>}</td>
                 <td className="py-2 pr-4 whitespace-nowrap">{hoursMinutes(d.sleepMinutes)}</td>
                 <td className="py-2 pr-4 text-right tabular-nums">{number(d.steps)}</td>
                 <td className="py-2 text-right tabular-nums">{number(d.calories)}</td>
@@ -136,7 +149,7 @@ export function Dashboard({ initialState, initialHistory }: { initialState: Live
                   <p className="truncate">{s.task || (s.mode === "pc" ? "PC session" : "Desk session")}</p>
                   <p className="text-xs text-zinc-500">
                     {new Date(s.startedAt).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" })} ·{" "}
-                    {s.mode === "pc" ? "PC" : "Desk"} · {s.plannedMinutes} min
+                    {s.mode === "pc" ? "PC" : "Desk"} · {s.rounds ? `${s.rounds}× ${s.workMinutes}+${s.breakMinutes}` : `${s.plannedMinutes} min`}
                   </p>
                 </div>
                 <span
@@ -148,7 +161,7 @@ export function Dashboard({ initialState, initialHistory }: { initialState: Live
                         : "bg-zinc-700 text-zinc-200"
                   }`}
                 >
-                  {s.result === "completed" ? "Done" : s.result === "gave_up" ? "Gave up" : "Running"}
+                  {s.result === "completed" ? "Done" : s.result === "gave_up" ? (s.endReason === "left_app" ? "Left the app" : "Gave up") : "Running"}
                 </span>
               </li>
             ))}

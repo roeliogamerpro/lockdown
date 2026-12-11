@@ -8,6 +8,14 @@ const StartBody = z.object({
   minutes: z.number().int().min(1).max(600),
   task: z.string().max(200).default(""),
   allowedSites: z.union([z.string().max(2000), z.array(z.string().max(300)).max(20)]).default([]),
+  /** Rounds of focus with a message break in between. With this, `minutes` is ignored. */
+  pomodoro: z
+    .object({
+      workMinutes: z.number().int().min(5).max(120),
+      breakMinutes: z.number().int().min(1).max(30),
+      rounds: z.number().int().min(1).max(12),
+    })
+    .nullish(),
 });
 
 /** Start a session. From the web app, but also from the Stream Deck or the phone with a device token. */
@@ -22,13 +30,14 @@ export async function POST(request: Request) {
     return Response.json({ error: "Add at least one site you want to study on" }, { status: 400 });
   }
 
-  const result = await startSession({ ...body.data, task: body.data.task.trim(), allowedSites: sites });
+  const result = await startSession({ ...body.data, task: body.data.task.trim(), allowedSites: sites, pomodoro: body.data.pomodoro ?? null });
   if ("error" in result) return Response.json({ error: result.error }, { status: 409 });
   return Response.json(result.state);
 }
 
-/** Stop early: counts as given up. */
+/** Stop early: counts as given up. The phone app sends `?reason=left_app` when you leave it during a session. */
 export async function DELETE(request: Request) {
   if (!(await caller(request))) return unauthorized();
-  return Response.json(await giveUp());
+  const reason = new URL(request.url).searchParams.get("reason") === "left_app" ? "left_app" : "gave_up";
+  return Response.json(await giveUp(reason));
 }

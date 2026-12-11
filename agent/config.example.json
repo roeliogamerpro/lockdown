@@ -10,5 +10,12 @@
     "RiotClientServices.exe",
     "WhatsApp.exe"
   ],
-  "restart_browsers": true
+  "restart_browsers": true,
+  "messaging_apps": [
+    "WhatsApp.exe",
+    "Discord.exe",
+    "Telegram.exe",
+    "Signal.exe"
+  ],
+  "claude_window": true
 }

@@ -8,6 +8,20 @@
       "when": 1797027056769,
       "tag": "0000_init",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797027867462,
+      "tag": "0001_bedtime",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797028044104,
+      "tag": "0002_pomodoro",
+      "breakpoints": true
     }
   ]
 }

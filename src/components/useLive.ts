@@ -10,9 +10,20 @@ export type LiveSession = {
   startedAt: string;
   endsAt: string;
   plannedMinutes: number;
+  pomodoro: { workMinutes: number; breakMinutes: number; rounds: number } | null;
+  phase: { kind: "work" | "break"; round: number; rounds: number; endsAt: string };
 };
 
-export type LiveState = { session: LiveSession | null; serverTime: string };
+export type LiveBedtime = {
+  phase: "off" | "warning" | "locked";
+  night: string | null;
+  targetAt: string | null;
+  unlockAt: string | null;
+  warnAt: string | null;
+  status: "scheduled" | "skipped" | "unlocked" | null;
+};
+
+export type LiveState = { session: LiveSession | null; bedtime: LiveBedtime; serverTime: string };
 
 /**
  * Listens on /api/stream. `offset` is how far the server clock is ahead of this device,

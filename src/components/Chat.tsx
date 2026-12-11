@@ -73,13 +73,24 @@ export function Chat({ token, sessionId, className = "" }: { token?: string; ses
     }
   }
 
+  // No API key on the server: use Claude through your own subscription on claude.ai instead.
+  if (!enabled) {
+    return (
+      <div className={`flex min-h-0 flex-col items-start justify-center gap-3 ${className}`}>
+        <p className="text-sm text-zinc-400">
+          Use Claude with your own account. claude.ai is always allowed during a session, also in PC mode.
+        </p>
+        <a href="https://claude.ai/new" target="_blank" rel="noreferrer" className="btn-primary">
+          Open Claude
+        </a>
+      </div>
+    );
+  }
+
   return (
     <div className={`flex min-h-0 flex-col ${className}`}>
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
-        {!enabled && (
-          <p className="text-sm text-zinc-400">The study helper is off. Set ANTHROPIC_API_KEY on the server to turn it on.</p>
-        )}
-        {enabled && messages.length === 0 && (
+        {messages.length === 0 && (
           <p className="text-sm text-zinc-400">Stuck on something? Ask here. It explains, it doesn&apos;t just give the answer.</p>
         )}
         {messages.map((m, i) => (
@@ -100,9 +111,8 @@ export function Chat({ token, sessionId, className = "" }: { token?: string; ses
         <textarea
           className="input max-h-40 min-h-[42px] resize-none"
           rows={1}
-          placeholder={enabled ? "Ask about your work…" : "Study helper is off"}
+          placeholder="Ask about your work…"
           value={input}
-          disabled={!enabled}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
@@ -111,7 +121,7 @@ export function Chat({ token, sessionId, className = "" }: { token?: string; ses
             }
           }}
         />
-        <button className="btn-primary" disabled={!enabled || busy || !input.trim()}>
+        <button className="btn-primary" disabled={busy || !input.trim()}>
           Send
         </button>
       </form>

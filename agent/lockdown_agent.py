@@ -3,10 +3,13 @@ Lockdown agent for Windows.
 
 Listens to the Lockdown server and locks this PC while a session runs:
 
-- Desk mode: a full-screen lock window on every monitor. The main monitor shows the timer and the study helper.
+- Desk mode: a lock window on every monitor. On the main monitor the timer, with claude.ai next to it, so you can
+             ask Claude with your own account (no API key needed).
 - PC mode:   the browser only opens the sites you picked (Chrome, Edge, Brave and Firefox policies).
+- Bedtime:   a small warning in the corner before it, then the full-screen lock until the unlock time.
 
-In both modes the apps in `blocked_apps` are closed for as long as the session runs.
+The apps in `blocked_apps` are closed for as long as a session or the bedtime lock runs. With Pomodoro the locks
+lift during each message break: the lock screen goes away, the browser is free and `messaging_apps` may run.
 
 Run it with administrator rights (install.ps1 sets that up), otherwise PC mode can't write the browser policies.
 On anything other than Windows it runs as a dry run that only logs what it would do, for testing.
@@ -42,6 +45,9 @@ DEFAULT_BLOCKED_APPS = [
     "WhatsApp.exe",
 ]
 
+# Allowed during a Pomodoro message break, even when they are in blocked_apps.
+DEFAULT_MESSAGING_APPS = ["WhatsApp.exe", "Discord.exe", "Telegram.exe", "Signal.exe"]
+
 log = logging.getLogger("lockdown")
 
 
@@ -60,11 +66,26 @@ def load_config() -> dict:
     config["server"] = config["server"].rstrip("/")
     config.setdefault("blocked_apps", DEFAULT_BLOCKED_APPS)
     config.setdefault("restart_browsers", True)
+    config.setdefault("messaging_apps", DEFAULT_MESSAGING_APPS)
+    # true: claude.ai in a window next to the lock screen. false: the built-in chat (needs ANTHROPIC_API_KEY on the server).
+    config.setdefault("claude_window", True)
     return config
 
 
 def parse_time(text: str) -> float:
     return datetime.fromisoformat(text.replace("Z", "+00:00")).astimezone(timezone.utc).timestamp()
+
+
+def phase_at(session: dict, now: float) -> str:
+    """ "work" or "break" at `now` (seconds). Same rules as src/lib/pomodoro.ts: no break after the last round."""
+    plan = session.get("pomodoro")
+    if not plan or plan["rounds"] <= 1 or plan["breakMinutes"] <= 0:
+        return "work"
+    work, brk = plan["workMinutes"] * 60, plan["breakMinutes"] * 60
+    elapsed = max(0.0, now - session["started_at"])
+    index = min(plan["rounds"] - 1, int(elapsed // (work + brk)))
+    in_break = index < plan["rounds"] - 1 and elapsed - index * (work + brk) >= work
+    return "break" if in_break else "work"
 
 
 # ─── Browser policies (PC mode) ──────────────────────────────────────────────────────────────────────────────────
@@ -148,7 +169,7 @@ class BrowserLock:
         self.registry = registry
         self.restart_browsers = restart_browsers
 
-    def apply(self, sites: list[str], server_host: str) -> None:
+    def apply(self, sites: list[str], server_host: str, restart: bool = True) -> None:
         state = read_state()
         backups = state.get("policy_backups", {})
         for key, values in policy_lists(sites, server_host).items():
@@ -157,7 +178,7 @@ class BrowserLock:
             self.registry.write_list(key, values)
         write_state({**state, "policy_backups": backups})
         refresh_policies()
-        if self.restart_browsers:
+        if restart and self.restart_browsers:
             close_processes(BROWSER_PROCESSES, reason="so the browser picks up the site list")
 
     def remove(self) -> None:
@@ -227,17 +248,25 @@ def write_state(state: dict) -> None:
 class LockWindows:
     """Full-screen, always-on-top windows on every monitor, made with pywebview (Edge WebView2)."""
 
-    def __init__(self, server: str, token: str):
+    def __init__(self, server: str, token: str, claude_window: bool):
         self.server = server
         self.token = token
+        self.claude_window = claude_window
+        self.with_claude = False  # whether the windows that are open now include claude.ai
         self.windows: list = []
+        self.warning = None
         self.allow_close = False
 
-    def show(self) -> None:
+    def show(self, claude: bool = False) -> None:
+        """claude: put claude.ai next to the timer on the main monitor (during a session, not at bedtime)."""
+        claude = claude and self.claude_window
+        if self.windows and claude != self.with_claude:
+            self.hide()  # from a desk session straight into the bedtime lock: rebuild without Claude
         if self.windows:
             return
+        self.with_claude = claude
         if not IS_WINDOWS:
-            log.info("[dry run] show lock windows")
+            log.info("[dry run] show lock windows%s", " with claude.ai" if claude else "")
             self.windows = ["dry-run"]
             return
         import webview
@@ -245,23 +274,26 @@ class LockWindows:
         self.allow_close = False
         base = f"{self.server}/lock?token={quote(self.token)}"
         screens = webview.screens or [None]
-        for i, screen in enumerate(screens):
-            url = base if i == 0 else base + "&screen=extra"
-            window = webview.create_window(
-                "Lockdown",
-                url,
-                screen=screen,
-                fullscreen=True,
-                frameless=True,
-                on_top=True,
-                easy_drag=False,
-                focus=i == 0,
-                background_color="#000000",
-            )
-            # Alt+F4 or closing it any other way does nothing while the session runs.
+
+        def protect(window):
+            # Alt+F4 or closing it any other way does nothing while the lock is on.
             window.events.closing += lambda: self.allow_close
             self.windows.append(window)
-        log.info("Lock windows shown on %d screen(s)", len(self.windows))
+
+        for i, screen in enumerate(screens):
+            common = dict(frameless=True, on_top=True, easy_drag=False, background_color="#000000")
+            if i == 0 and claude and screen:
+                # Main monitor: timer on the left 55 %, claude.ai on the right. Two windows, because claude.ai
+                # can't be shown inside another page.
+                split = int(screen.width * 0.55)
+                protect(webview.create_window("Lockdown", base + "&claude=window", x=screen.x, y=screen.y,
+                                              width=split, height=screen.height, focus=False, **common))
+                protect(webview.create_window("Claude", "https://claude.ai/new", x=screen.x + split, y=screen.y,
+                                              width=screen.width - split, height=screen.height, focus=True, **common))
+            else:
+                url = base if i == 0 else base + "&screen=extra"
+                protect(webview.create_window("Lockdown", url, screen=screen, fullscreen=True, focus=i == 0, **common))
+        log.info("Lock windows shown on %d screen(s)%s", len(screens), " with claude.ai" if claude else "")
 
     def hide(self) -> None:
         if not self.windows:
@@ -277,6 +309,47 @@ class LockWindows:
                 log.warning("Could not close a lock window: %s", error)
         self.windows = []
         log.info("Lock windows closed")
+
+    def show_warning(self) -> None:
+        """Small window in the bottom right corner of the main monitor, without taking the focus."""
+        if self.warning:
+            return
+        if not IS_WINDOWS:
+            log.info("[dry run] show bedtime warning")
+            self.warning = "dry-run"
+            return
+        import webview
+
+        width, height = 360, 130
+        screen = (webview.screens or [None])[0]
+        x = screen.x + screen.width - width - 24 if screen else None
+        y = screen.y + screen.height - height - 72 if screen else None
+        self.warning = webview.create_window(
+            "Bedtime",
+            f"{self.server}/lock?token={quote(self.token)}&screen=warning",
+            width=width,
+            height=height,
+            x=x,
+            y=y,
+            frameless=True,
+            on_top=True,
+            focus=False,
+            resizable=False,
+            background_color="#09090b",
+        )
+        log.info("Bedtime warning shown")
+
+    def hide_warning(self) -> None:
+        if not self.warning:
+            return
+        if self.warning == "dry-run":
+            log.info("[dry run] hide bedtime warning")
+        else:
+            try:
+                self.warning.destroy()
+            except Exception as error:
+                log.warning("Could not close the warning: %s", error)
+        self.warning = None
 
     def keep_on_top(self) -> None:
         for window in self.windows:
@@ -297,57 +370,96 @@ class Agent:
         self.server_host = urlparse(self.server).hostname or ""
         self.token = config["token"]
         self.browser_lock = BrowserLock(Registry(), config["restart_browsers"])
-        self.lock_windows = LockWindows(self.server, self.token)
+        self.lock_windows = LockWindows(self.server, self.token, config["claude_window"])
         self.lock = threading.Lock()
-        self.applied: dict | None = None  # {"id", "mode", "sites", "ends_at"} of the session that is locked now
+        self.session: dict | None = None  # what the server says now
+        self.bedtime: dict | None = None  # {"phase": "warning" | "locked", "unlock_at", "target_at"} or None
+        self.last_key: tuple | None = None  # (session id, "work" | "break") last logged
+        self.policy_for: str | None = None  # session whose browser policy is written now
+        self.restarted_for: str | None = None  # session for which the browser was already restarted
         self.clock_offset = 0.0  # server time minus local time
         self.stop = threading.Event()
 
     # The server says what the state is; this makes the PC match it.
     def apply(self, state: dict) -> None:
         session = state.get("session")
+        bedtime = state.get("bedtime") or {}
         self.clock_offset = parse_time(state["serverTime"]) - time.time()
         with self.lock:
-            wanted = (
+            self.session = (
                 {
                     "id": session["id"],
                     "mode": session["mode"],
                     "sites": session.get("allowedSites", []),
+                    "started_at": parse_time(session["startedAt"]),
                     "ends_at": parse_time(session["endsAt"]),
+                    "pomodoro": session.get("pomodoro"),
                 }
                 if session
                 else None
             )
-            if wanted == self.applied:
-                return
-            if self.applied:
-                self._unlock()
-            if wanted:
-                self._lock(wanted)
+            phase = bedtime.get("phase", "off")
+            self.bedtime = (
+                {"phase": phase, "unlock_at": parse_time(bedtime["unlockAt"]), "target_at": parse_time(bedtime["targetAt"])}
+                if phase != "off" and bedtime.get("unlockAt") and bedtime.get("targetAt")
+                else None
+            )
+            self._reconcile()
 
-    def _lock(self, session: dict) -> None:
-        log.info("Session %s: %s mode until %s", session["id"], session["mode"], datetime.fromtimestamp(session["ends_at"]))
-        if session["mode"] == "desk":
-            self.lock_windows.show()
+    def now(self) -> float:
+        return time.time() + self.clock_offset
+
+    def in_break(self) -> bool:
+        return bool(self.session) and phase_at(self.session, self.now()) == "break"
+
+    def _reconcile(self) -> None:
+        """Turns the lock windows, the warning and the browser policies on or off to match session, break and bedtime."""
+        session, bedtime = self.session, self.bedtime
+        in_break = self.in_break()
+        bedtime_locked = bool(bedtime and bedtime["phase"] == "locked")
+        windows = bedtime_locked or bool(session and session["mode"] == "desk" and not in_break)
+        warning = bool(bedtime and bedtime["phase"] == "warning") and not windows
+        pc_session = session if session and session["mode"] == "pc" and not in_break else None
+
+        key = ((session or {}).get("id"), "break" if in_break else "work")
+        if key != self.last_key:
+            if session and key[0] != (self.last_key or (None,))[0]:
+                log.info("Session %s: %s mode until %s", session["id"], session["mode"], datetime.fromtimestamp(session["ends_at"]))
+            elif session:
+                log.info("Message break" if in_break else "Break over, back to focus")
+            elif self.last_key and self.last_key[0]:
+                log.info("Session over")
+            self.last_key = key
+        if bedtime_locked and not self.lock_windows.windows:
+            log.info("Bedtime: locked until %s", datetime.fromtimestamp(bedtime["unlock_at"]))
+
+        if windows:
+            self.lock_windows.show(claude=not bedtime_locked)
         else:
-            try:
-                self.browser_lock.apply(session["sites"], self.server_host)
-            except PermissionError:
-                log.error("No administrator rights: the browser can't be limited. Run the agent via install.ps1.")
-        write_state({**read_state(), "session": session})
-        self.applied = session
+            self.lock_windows.hide()
+        if warning:
+            self.lock_windows.show_warning()
+        else:
+            self.lock_windows.hide_warning()
 
-    def _unlock(self) -> None:
-        log.info("Unlocking")
-        self.lock_windows.hide()
         try:
-            self.browser_lock.remove()
+            if pc_session and self.policy_for != pc_session["id"]:
+                # The browser is restarted once per session; after a break the list comes back without a restart.
+                first_time = self.restarted_for != pc_session["id"]
+                self.browser_lock.apply(pc_session["sites"], self.server_host, restart=first_time)
+                self.policy_for = self.restarted_for = pc_session["id"]
+            elif not pc_session and self.policy_for:
+                self.browser_lock.remove()
+                self.policy_for = None
         except PermissionError:
-            log.error("No administrator rights to remove the browser policies")
+            log.error("No administrator rights: the browser can't be limited. Run the agent via install.ps1.")
+
         state = read_state()
-        state.pop("session", None)
+        if session:
+            state["session"] = {k: v for k, v in session.items() if k != "pomodoro"}
+        else:
+            state.pop("session", None)
         write_state(state)
-        self.applied = None
 
     def cleanup_leftovers(self) -> None:
         """After a crash or reboot: undo whatever is still applied. The stream locks again if a session still runs."""
@@ -355,20 +467,30 @@ class Agent:
             log.info("Removing browser policies left over from an earlier run")
             self.browser_lock.remove()
 
-    # Runs every 2 seconds while a session is locked.
+    # Runs every 2 seconds.
     def enforce_loop(self) -> None:
         while not self.stop.wait(2):
             with self.lock:
-                session = self.applied
-                if not session:
-                    continue
+                now = self.now()
                 # Without the server (offline, server down) the PC still unlocks on time, never later.
-                if time.time() + self.clock_offset >= session["ends_at"] + 5:
+                if self.session and now >= self.session["ends_at"] + 5:
                     log.info("Session time is up (local clock)")
-                    self._unlock()
-                    continue
-            close_processes(self.config["blocked_apps"], reason="(blocked during a session)")
-            self.lock_windows.keep_on_top()
+                    self.session = None
+                if self.bedtime and self.bedtime["phase"] == "locked" and now >= self.bedtime["unlock_at"] + 5:
+                    log.info("Bedtime lock is over (local clock)")
+                    self.bedtime = None
+                # Breaks start and end by the clock, so this also works between two messages from the server.
+                self._reconcile()
+                bedtime_locked = bool(self.bedtime and self.bedtime["phase"] == "locked")
+                in_break = self.in_break()
+                busy = bedtime_locked or bool(self.session)
+            if busy:
+                blocked = self.config["blocked_apps"]
+                if in_break and not bedtime_locked:
+                    allowed = {name.lower() for name in self.config["messaging_apps"]}
+                    blocked = [name for name in blocked if name.lower() not in allowed]
+                close_processes(blocked, reason="(blocked right now)")
+                self.lock_windows.keep_on_top()
 
     def stream_loop(self) -> None:
         """Server-Sent Events from /api/stream. Reconnects by itself, waiting a bit longer after every failure."""

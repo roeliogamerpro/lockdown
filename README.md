@@ -2,11 +2,16 @@
 
 Focus sessions that lock every device at once. Start a session from the website, your phone or the Stream Deck, and:
 
-- **Desk mode:** your PC is fully locked behind a lock screen with a timer and a study helper (Claude).
-- **PC mode:** the browser only opens the sites you pick; everything else is blocked.
+- **Desk mode:** your PC is locked behind a lock screen with the timer, and claude.ai next to it.
+- **PC mode:** the browser only opens the sites you pick (and claude.ai); everything else is blocked.
+- **Pomodoro** (on by default): rounds of 30 minutes focus with a 5-minute message break in between. During a break
+  the locks lift and messaging apps may run; when it ends they come back.
+- **Bedtime:** a bedtime per night of the week. 15 minutes before, a warning; at bedtime the PC locks until the unlock
+  time. The next morning the band's sleep data says whether you made it (asleep within 30 minutes of the bedtime).
 
-In both modes distracting apps (Discord, Steam, …) are closed until the time is up. Stopping early is possible, but it
-counts as "given up". The dashboard puts your focus time next to your steps, calories and sleep from your band.
+Distracting apps (Discord, Steam, …) are closed while a session or the bedtime lock runs. Stopping early is possible,
+but a session then counts as "given up" and the night as "unlocked". The dashboard puts focus time, bedtimes, sleep,
+steps and calories side by side.
 
 Next.js 16 · TypeScript · PostgreSQL · Drizzle · Tailwind. The Windows agent is Python.
 
@@ -16,7 +21,7 @@ Next.js 16 · TypeScript · PostgreSQL · Drizzle · Tailwind. The Windows agent
 |---|---|---|
 | Web app + API | `src/` | Works |
 | Windows agent | `agent/` | Works in a dry run; still to be tried on Windows |
-| Android app (Health Connect: sleep, steps, calories; phone locking) | – | Next step. The API for it is ready |
+| Android app (Health Connect: sleep, steps, calories; Forest-style: leaving the app during focus = given up) | – | Next step. The API for it is ready |
 | Stream Deck plugin | – | Later. The API for it is ready |
 
 ## Deploy on Cloudbase
@@ -26,8 +31,9 @@ Next.js 16 · TypeScript · PostgreSQL · Drizzle · Tailwind. The Windows agent
    or start. Port: **3000**. Keep it at **one instance**: the live connections to your devices live in memory.
 3. Environment variables:
    - `LOCKDOWN_PASSWORD`: the password for the website
-   - `ANTHROPIC_API_KEY`: for the study helper (from console.anthropic.com; the API is paid per use)
-   - optional: `AI_MODEL` (default `claude-sonnet-5-5`), `LOCKDOWN_TIMEZONE` (default `Europe/Amsterdam`)
+   - optional: `LOCKDOWN_TIMEZONE` (default `Europe/Amsterdam`)
+   - optional: `ANTHROPIC_API_KEY` (+ `AI_MODEL`) for a built-in chat instead of claude.ai. Not needed: without it
+     the dashboard links to claude.ai, where your own Claude subscription works.
 4. Turn on HTTPS (app subdomain or your own domain), so your phone can reach it from anywhere.
 
 Migrations run on every start (`drizzle-kit migrate`), so a new version updates the database by itself.
@@ -46,8 +52,13 @@ Log: `%LOCALAPPDATA%\Lockdown\agent.log`. To remove everything, including any le
 
 How it locks:
 
-- **Desk mode:** full-screen, always-on-top windows on every monitor (pywebview/WebView2). Alt+F4 does nothing.
-  The main monitor shows `/lock` with the timer and the study helper.
+- **Desk mode:** always-on-top windows on every monitor (pywebview/WebView2). Alt+F4 does nothing. The main monitor
+  shows the timer on the left and claude.ai on the right (log in once; it stays logged in). If Google sign-in is
+  refused in that window, use "Continue with email". `"claude_window": false` uses the built-in chat instead.
+- **Message break:** the lock windows close, the browser limits are lifted and the apps in `messaging_apps` may
+  run. Chrome and Edge pick up the change after a policy refresh, which the agent triggers with `gpupdate`.
+- **Bedtime:** a small warning in the corner of the main monitor 15 minutes before, then the lock screen (without
+  Claude) until the unlock time. Holding the button for 5 seconds unlocks, and the night counts as "unlocked".
 - **PC mode:** Chrome, Edge, Brave and Firefox policies under `HKLM\SOFTWARE\Policies`: block everything, allow
   your sites (and their subdomains) plus the Lockdown site itself. The browser is closed once at the start so it
   picks up the list; Chrome and Edge restore your tabs if "Continue where you left off" is on. A site that logs in
@@ -65,11 +76,16 @@ Every device gets its own token under **Devices** and sends it as `Authorization
 |---|---|
 | `GET /api/stream` | Server-Sent Events: `event: state` now and on every change, `: ping` every 15 s |
 | `GET /api/state` | The current state once |
-| `POST /api/session` `{ "mode": "desk" \| "pc", "minutes": 45, "task": "…", "allowedSites": "a.nl, b.nl" }` | Start |
-| `DELETE /api/session` | Give up |
+| `POST /api/session` `{ "mode": "desk" \| "pc", "minutes": 45, "task": "…", "allowedSites": "a.nl, b.nl", "pomodoro": { "workMinutes": 30, "breakMinutes": 5, "rounds": 2 } }` | Start (`pomodoro` optional; with it, `minutes` is ignored) |
+| `DELETE /api/session` | Give up. `?reason=left_app` when the phone app was left during focus |
+| `GET /api/bedtime` | Schedule and the results of the last 14 nights |
+| `POST /api/bedtime` `{ "action": "unlock" }` or `{ "action": "skip" \| "unskip", "night": "2026-12-12" }` | Unlock early (counts as missed), or a night off (only before the warning) |
 | `POST /api/health` `{ "days": [{ "day": "2026-12-11", "steps": 8432, "calories": 2310, "sleepMinutes": 452, "sleepStart": "…", "sleepEnd": "…" }] }` | Health data; fields you leave out stay as they are |
 | `GET /api/history` | Per day: focus time, sessions, steps, calories, sleep |
-| `POST /api/chat` `{ "message": "…" }` | Study helper, streams the answer as text |
+| `POST /api/chat` `{ "message": "…" }` | Built-in chat (only with `ANTHROPIC_API_KEY`), streams the answer as text |
+
+The state from `/api/stream` contains `session.phase` (`work` or `break`, round, end) and `bedtime.phase`
+(`off`, `warning` or `locked`, with `targetAt` and `unlockAt`), so every device knows what to lock.
 
 ## Develop
 
