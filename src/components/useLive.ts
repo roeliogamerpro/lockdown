@@ -1,0 +1,55 @@
+"use client";
+
+import { useEffect, useState } from "react";
+
+export type LiveSession = {
+  id: string;
+  mode: "pc" | "desk";
+  task: string;
+  allowedSites: string[];
+  startedAt: string;
+  endsAt: string;
+  plannedMinutes: number;
+};
+
+export type LiveState = { session: LiveSession | null; serverTime: string };
+
+/**
+ * Listens on /api/stream. `offset` is how far the server clock is ahead of this device,
+ * so a countdown on a device with a wrong clock still ends at the right moment.
+ */
+export function useLive(token?: string, initial?: LiveState | null) {
+  const [state, setState] = useState<LiveState | null>(initial ?? null);
+  const [offset, setOffset] = useState(0);
+  const [connected, setConnected] = useState(false);
+
+  useEffect(() => {
+    const url = token ? `/api/stream?token=${encodeURIComponent(token)}` : "/api/stream";
+    const source = new EventSource(url);
+    source.addEventListener("state", (e) => {
+      const next = JSON.parse((e as MessageEvent).data) as LiveState;
+      setOffset(new Date(next.serverTime).getTime() - Date.now());
+      setState(next);
+      setConnected(true);
+    });
+    source.onerror = () => setConnected(false);
+    return () => source.close();
+  }, [token]);
+
+  return { state, offset, connected };
+}
+
+/** Re-renders every `ms` milliseconds; returns the current time corrected by `offset`. */
+export function useNow(offset = 0, ms = 1000) {
+  const [now, setNow] = useState(() => Date.now() + offset);
+  useEffect(() => {
+    setNow(Date.now() + offset);
+    const id = setInterval(() => setNow(Date.now() + offset), ms);
+    return () => clearInterval(id);
+  }, [offset, ms]);
+  return now;
+}
+
+export function authHeaders(token?: string): Record<string, string> {
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}

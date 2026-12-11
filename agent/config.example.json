@@ -1,0 +1,14 @@
+{
+  "server": "https://lockdown.apps.example.com",
+  "token": "paste the device token from the Devices page here",
+  "blocked_apps": [
+    "Discord.exe",
+    "Steam.exe",
+    "steamwebhelper.exe",
+    "EpicGamesLauncher.exe",
+    "Battle.net.exe",
+    "RiotClientServices.exe",
+    "WhatsApp.exe"
+  ],
+  "restart_browsers": true
+}

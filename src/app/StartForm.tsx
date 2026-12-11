@@ -1,0 +1,115 @@
+"use client";
+
+import { useEffect, useState } from "react";
+
+const PRESETS = [25, 45, 60, 90];
+const SITES_KEY = "lockdown.sites";
+
+export function StartForm() {
+  const [mode, setMode] = useState<"pc" | "desk">("desk");
+  const [minutes, setMinutes] = useState(45);
+  const [task, setTask] = useState("");
+  const [sites, setSites] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  // Remembers the last sites, so "wiskundeacademie.nl" doesn't have to be typed every time.
+  useEffect(() => {
+    try {
+      setSites(localStorage.getItem(SITES_KEY) ?? "");
+    } catch {}
+  }, []);
+
+  async function start(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    const res = await fetch("/api/session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode, minutes, task, allowedSites: mode === "pc" ? sites : [] }),
+    });
+    if (!res.ok) setError((await res.json().catch(() => null))?.error ?? "Could not start");
+    else {
+      try {
+        if (mode === "pc") localStorage.setItem(SITES_KEY, sites);
+      } catch {}
+    }
+    setBusy(false);
+  }
+
+  return (
+    <form onSubmit={start} className="w-full max-w-md space-y-5">
+      <div>
+        <span className="label">Where are you studying?</span>
+        <div className="grid grid-cols-2 gap-2">
+          <ModeButton active={mode === "desk"} onClick={() => setMode("desk")} title="At my desk" text="PC fully locked, only the study helper" />
+          <ModeButton active={mode === "pc"} onClick={() => setMode("pc")} title="On my PC" text="Only the sites you pick, apps blocked" />
+        </div>
+      </div>
+
+      {mode === "pc" && (
+        <div>
+          <label className="label" htmlFor="sites">Sites you study on</label>
+          <textarea
+            id="sites"
+            className="input"
+            rows={2}
+            placeholder="wiskundeacademie.nl, magister.net"
+            value={sites}
+            onChange={(e) => setSites(e.target.value)}
+          />
+          <p className="mt-1 text-xs text-zinc-500">Everything else in the browser is blocked. Separate with commas.</p>
+        </div>
+      )}
+
+      <div>
+        <span className="label">How long?</span>
+        <div className="flex flex-wrap gap-2">
+          {PRESETS.map((p) => (
+            <button
+              key={p}
+              type="button"
+              onClick={() => setMinutes(p)}
+              className={`btn ${minutes === p ? "bg-zinc-100 text-zinc-900" : "border border-zinc-700 text-zinc-300 hover:bg-zinc-800"}`}
+            >
+              {p} min
+            </button>
+          ))}
+          <input
+            type="number"
+            min={1}
+            max={600}
+            className="input w-24"
+            value={minutes}
+            onChange={(e) => setMinutes(Math.max(1, Math.min(600, Number(e.target.value) || 1)))}
+            aria-label="Minutes"
+          />
+        </div>
+      </div>
+
+      <div>
+        <label className="label" htmlFor="task">What are you working on? (optional)</label>
+        <input id="task" className="input" placeholder="Wiskunde B, hoofdstuk 7" value={task} onChange={(e) => setTask(e.target.value)} maxLength={200} />
+      </div>
+
+      {error && <p className="text-sm text-accent-400">{error}</p>}
+      <button className="btn-primary w-full py-3 text-base" disabled={busy}>
+        {busy ? "Locking…" : "Lock down"}
+      </button>
+    </form>
+  );
+}
+
+function ModeButton({ active, onClick, title, text }: { active: boolean; onClick: () => void; title: string; text: string }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`rounded-xl border p-3 text-left transition ${active ? "border-accent-500 bg-accent-500/10" : "border-zinc-700 hover:bg-zinc-800"}`}
+    >
+      <span className="block text-sm font-medium">{title}</span>
+      <span className="mt-0.5 block text-xs text-zinc-400">{text}</span>
+    </button>
+  );
+}
