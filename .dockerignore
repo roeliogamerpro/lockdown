@@ -1,8 +1,2 @@
-.git
-node_modules
-.next
-.env
-agent
-*.md
-streamdeck
-home
+*
+!home/lockdown_home.py
