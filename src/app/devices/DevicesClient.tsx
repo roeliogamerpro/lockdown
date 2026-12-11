@@ -8,7 +8,7 @@ const KINDS = [
   { value: "pc", label: "PC (Windows agent)" },
   { value: "phone", label: "Phone (Android app)" },
   { value: "streamdeck", label: "Stream Deck" },
-  { value: "other", label: "Other" },
+  { value: "other", label: "Home service (spectre) / other" },
 ];
 
 export function DevicesClient() {

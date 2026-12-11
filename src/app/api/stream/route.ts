@@ -64,6 +64,8 @@ export async function GET(request: Request) {
       Connection: "keep-alive",
       // Otherwise NGINX holds the messages back in its buffer.
       "X-Accel-Buffering": "no",
+      // banner.js on another site (the iPad control deck) listens with a device token in the address, no cookies.
+      ...(new URL(request.url).searchParams.has("token") ? { "Access-Control-Allow-Origin": "*" } : {}),
     },
   });
 }

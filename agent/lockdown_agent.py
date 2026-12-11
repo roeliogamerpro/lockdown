@@ -6,7 +6,8 @@ Listens to the Lockdown server and locks this PC while a session runs:
 - Desk mode: a lock window on every monitor. On the main monitor the timer, with claude.ai next to it, so you can
              ask Claude with your own account (no API key needed).
 - PC mode:   the browser only opens the sites you picked (Chrome, Edge, Brave and Firefox policies).
-- Bedtime:   a small warning in the corner before it, then the full-screen lock until the unlock time.
+- Bedtime:   a small warning in the corner before it, then the full-screen lock, and `shutdown_after_minutes` later
+             Windows shuts down (the home service on spectre then switches the socket off).
 
 The apps in `blocked_apps` are closed for as long as a session or the bedtime lock runs. With Pomodoro the locks
 lift during each message break: the lock screen goes away, the browser is free and `messaging_apps` may run.
@@ -69,6 +70,8 @@ def load_config() -> dict:
     config.setdefault("messaging_apps", DEFAULT_MESSAGING_APPS)
     # true: claude.ai in a window next to the lock screen. false: the built-in chat (needs ANTHROPIC_API_KEY on the server).
     config.setdefault("claude_window", True)
+    # Minutes after bedtime that Windows shuts down. null: only lock, never shut down.
+    config.setdefault("shutdown_after_minutes", 2)
     return config
 
 
@@ -209,6 +212,13 @@ def refresh_policies() -> None:
     )
 
 
+def run_quiet(command: list[str]) -> None:
+    if not IS_WINDOWS:
+        log.info("[dry run] %s", " ".join(command))
+        return
+    subprocess.run(command, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+
+
 def close_processes(names: list[str], reason: str = "") -> None:
     """Closes running programs: first politely (so a browser saves its tabs), after 4 seconds by force."""
     if not IS_WINDOWS:
@@ -257,8 +267,9 @@ class LockWindows:
         self.warning = None
         self.allow_close = False
 
-    def show(self, claude: bool = False) -> None:
-        """claude: put claude.ai next to the timer on the main monitor (during a session, not at bedtime)."""
+    def show(self, claude: bool = False, shutdown_at: float | None = None) -> None:
+        """claude: put claude.ai next to the timer on the main monitor (during a session, not at bedtime).
+        shutdown_at: shown as a countdown on the bedtime lock screen."""
         claude = claude and self.claude_window
         if self.windows and claude != self.with_claude:
             self.hide()  # from a desk session straight into the bedtime lock: rebuild without Claude
@@ -273,6 +284,8 @@ class LockWindows:
 
         self.allow_close = False
         base = f"{self.server}/lock?token={quote(self.token)}"
+        if shutdown_at:
+            base += f"&shutdown={int(shutdown_at * 1000)}"
         screens = webview.screens or [None]
 
         def protect(window):
@@ -374,6 +387,7 @@ class Agent:
         self.lock = threading.Lock()
         self.session: dict | None = None  # what the server says now
         self.bedtime: dict | None = None  # {"phase": "warning" | "locked", "unlock_at", "target_at"} or None
+        self.shutting_down = False
         self.last_key: tuple | None = None  # (session id, "work" | "break") last logged
         self.policy_for: str | None = None  # session whose browser policy is written now
         self.restarted_for: str | None = None  # session for which the browser was already restarted
@@ -409,6 +423,25 @@ class Agent:
     def now(self) -> float:
         return time.time() + self.clock_offset
 
+    def shutdown_at(self) -> float | None:
+        """When Windows shuts down tonight (server time), or None."""
+        minutes = self.config["shutdown_after_minutes"]
+        if minutes is None or not self.bedtime or self.bedtime["phase"] != "locked":
+            return None
+        return self.bedtime["target_at"] + minutes * 60
+
+    def check_shutdown(self, now: float) -> None:
+        """Shuts Windows down once it's time, and cancels a pending shutdown when the lock was lifted in time."""
+        due = self.shutdown_at()
+        if due is not None and now >= due and not self.shutting_down:
+            log.info("Bedtime: shutting Windows down")
+            self.shutting_down = True
+            run_quiet(["shutdown", "/s", "/t", "30", "/c", "Lockdown: bedtime. Good night."])
+        elif due is None and self.shutting_down:
+            log.info("Bedtime lock lifted: shutdown cancelled")
+            self.shutting_down = False
+            run_quiet(["shutdown", "/a"])
+
     def in_break(self) -> bool:
         return bool(self.session) and phase_at(self.session, self.now()) == "break"
 
@@ -433,8 +466,9 @@ class Agent:
         if bedtime_locked and not self.lock_windows.windows:
             log.info("Bedtime: locked until %s", datetime.fromtimestamp(bedtime["unlock_at"]))
 
+        shutdown_at = self.shutdown_at()
         if windows:
-            self.lock_windows.show(claude=not bedtime_locked)
+            self.lock_windows.show(claude=not bedtime_locked, shutdown_at=shutdown_at if bedtime_locked else None)
         else:
             self.lock_windows.hide()
         if warning:
@@ -481,6 +515,7 @@ class Agent:
                     self.bedtime = None
                 # Breaks start and end by the clock, so this also works between two messages from the server.
                 self._reconcile()
+                self.check_shutdown(now)
                 bedtime_locked = bool(self.bedtime and self.bedtime["phase"] == "locked")
                 in_break = self.in_break()
                 busy = bedtime_locked or bool(self.session)

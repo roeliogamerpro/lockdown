@@ -16,10 +16,13 @@ export function LockScreen({
   token,
   screen,
   claudeWindow = false,
+  shutdownAt = null,
 }: {
   token: string;
   screen: "main" | "extra" | "warning";
   claudeWindow?: boolean;
+  /** When the agent shuts Windows down at bedtime (ms, server time). */
+  shutdownAt?: number | null;
 }) {
   const { state, offset } = useLive(token);
   const now = useNow(offset);
@@ -66,10 +69,24 @@ export function LockScreen({
       <main className="flex h-screen flex-col items-center justify-center gap-6 bg-black p-8 text-center select-none">
         <p className="text-sm tracking-[0.3em] text-zinc-500 uppercase">Lockdown</p>
         <h1 className="text-6xl font-semibold text-zinc-100">Time to sleep</h1>
-        <p className="text-xl text-zinc-400">Your PC unlocks at {clock(bedtime.unlockAt)}.</p>
+        {shutdownAt ? (
+          <p className="text-xl text-zinc-400">
+            {shutdownAt > now ? (
+              <>
+                Your PC shuts down in <span className="font-mono text-zinc-200 tabular-nums">{formatClock(shutdownAt - now)}</span>. Save your work.
+              </>
+            ) : (
+              "Shutting down…"
+            )}
+          </p>
+        ) : (
+          <p className="text-xl text-zinc-400">Your PC unlocks at {clock(bedtime.unlockAt)}.</p>
+        )}
         <p className="font-mono text-zinc-600 tabular-nums">{new Date(now).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</p>
         <div className="mt-10">
-          <HoldButton onDone={unlock} ms={5000}>Hold 5 seconds to unlock anyway (tonight counts as missed)</HoldButton>
+          <HoldButton onDone={unlock} ms={5000}>
+            Hold 5 seconds to {shutdownAt ? "cancel and unlock" : "unlock anyway"} (tonight counts as missed)
+          </HoldButton>
         </div>
       </main>
     );

@@ -22,7 +22,9 @@ Next.js 16 · TypeScript · PostgreSQL · Drizzle · Tailwind. The Windows agent
 | Web app + API | `src/` | Works |
 | Windows agent | `agent/` | Works in a dry run; still to be tried on Windows |
 | Android app (Health Connect: sleep, steps, calories; Forest-style: leaving the app during focus = given up) | – | Next step. The API for it is ready |
-| Stream Deck plugin | – | Later. The API for it is ready |
+| Stream Deck plugin | `streamdeck/` | Built; to be tried on the Stream Deck |
+| Home service (WiZ lamp + smart socket at bedtime) | `home/` | Tested against fake WiZ devices; runs on spectre |
+| iPad notifications | `public/banner.js`, `/display.html` | Works |
 
 ## Deploy on Cloudbase
 
@@ -67,6 +69,57 @@ How it locks:
   blocks before anything else.
 
 This is a tool for self-discipline, not a prison: someone with admin rights can end the agent in Task Manager.
+
+## Bedtime with lights and power
+
+The whole setup (PC, monitors, speaker, lamps) hangs on one WiZ smart socket, so bedtime goes in this order:
+
+| When | What | Who |
+|---|---|---|
+| 30 min before | The WiZ lamp dims step by step to 10 %, warm white (a lamp that is off stays off) | home service |
+| 15 min before | Warning on the PC, Stream Deck and iPad | agent, plugin, banner |
+| Bedtime | Lock screen with "PC shuts down in 2:00" (hold 5 s to cancel; the night counts as missed) | agent |
+| +2 min | Windows shuts down (`shutdown /s`, 30 s notice) | agent |
+| +7 min | The socket goes off, then the lamp last | home service |
+| Unlock time | The socket comes back on | home service |
+
+Unlocking early, from the lock screen, website or phone, cancels the shutdown, and if the socket was already off it
+comes back on.
+
+### Home service on spectre
+
+It has to run on something that stays on and is on the home network: WiZ only works there, and it switches the
+socket after the PC is off. Python's standard library only.
+
+1. Website → **Devices → Add**, type "Home service". Copy the token.
+2. On spectre: copy the `home/` folder, then `cp config.example.json config.json` and fill in the token (lamp and
+   socket addresses are already in the example).
+3. `python3 lockdown_home.py test`: every device reports its state and the lamp blinks once.
+4. `sudo sh install.sh`: installs it as a systemd service. Logs: `journalctl -u lockdown-home -f`.
+
+## Stream Deck
+
+One key shows the timer (red ring), message breaks (amber), the bedtime warning and the bedtime lock. Pressing it
+starts a session with that key's settings (mode, rounds, focus and break minutes, sites for PC mode); while
+something runs, pressing it opens the dashboard. Giving up is not possible from the key on purpose.
+
+1. Website → **Devices → Add**, type "Stream Deck". Copy the token.
+2. In `streamdeck/`: `npm install`, then `npm run pack`. Double-click the `nl.roel.lockdown.streamDeckPlugin` it
+   makes, and Stream Deck installs it. (Needs Stream Deck 7.1 or newer.)
+3. Drag **Lockdown → Lockdown timer** onto a key and fill in Server and Token. They're shared by every Lockdown key.
+
+It is a separate plugin, so your other buttons and profiles stay as they are.
+
+## iPad
+
+- **On top of a page you already have open (the control deck):** add one line to its HTML:
+  `<script src="https://lockdown.eeuwen.com/banner.js" data-token="DEVICE TOKEN"></script>`.
+  Notifications appear at the top (session started, message break, back to focus, done, lights dimming, bedtime
+  in 15 minutes, bedtime) and a small timer sits in the corner while something runs.
+- **As a full-screen board:** open `https://lockdown.eeuwen.com/display.html?token=DEVICE TOKEN` and add it to the
+  home screen.
+
+Tap the screen once after opening it, so iOS lets the notifications make a sound.
 
 ## API for the phone and the Stream Deck
 

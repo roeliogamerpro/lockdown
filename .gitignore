@@ -5,3 +5,7 @@ node_modules
 next-env.d.ts
 __pycache__
 agent/config.json
+home/config.json
+home/state.json
+agent/applied.json
+agent/agent.log

@@ -1,0 +1,37 @@
+<!doctype html>
+<html>
+	<head lang="en">
+		<title>Lockdown timer</title>
+		<meta charset="utf-8" />
+		<script src="https://sdpi-components.dev/releases/v4/sdpi-components.js"></script>
+	</head>
+	<body>
+		<!-- Shared by every Lockdown key. -->
+		<sdpi-item label="Server">
+			<sdpi-textfield setting="server" global placeholder="https://lockdown.eeuwen.com"></sdpi-textfield>
+		</sdpi-item>
+		<sdpi-item label="Token">
+			<sdpi-password setting="token" global placeholder="From Devices on the website"></sdpi-password>
+		</sdpi-item>
+
+		<!-- What a press of this key starts. -->
+		<sdpi-item label="Mode">
+			<sdpi-select setting="mode" default="desk">
+				<option value="desk">At my desk</option>
+				<option value="pc">On my PC</option>
+			</sdpi-select>
+		</sdpi-item>
+		<sdpi-item label="Rounds">
+			<sdpi-range setting="rounds" min="1" max="6" step="1" default="2" showlabels></sdpi-range>
+		</sdpi-item>
+		<sdpi-item label="Focus (min)">
+			<sdpi-textfield setting="workMinutes" default="30" pattern="\d+"></sdpi-textfield>
+		</sdpi-item>
+		<sdpi-item label="Break (min)">
+			<sdpi-textfield setting="breakMinutes" default="5" pattern="\d+"></sdpi-textfield>
+		</sdpi-item>
+		<sdpi-item label="PC-mode sites">
+			<sdpi-textarea setting="sites" rows="2" placeholder="wiskundeacademie.nl, magister.net"></sdpi-textarea>
+		</sdpi-item>
+	</body>
+</html>

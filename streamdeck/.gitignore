@@ -1,0 +1,4 @@
+node_modules
+nl.roel.lockdown.sdPlugin/bin
+nl.roel.lockdown.sdPlugin/logs
+*.streamDeckPlugin

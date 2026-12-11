@@ -17,5 +17,6 @@
     "Telegram.exe",
     "Signal.exe"
   ],
-  "claude_window": true
+  "claude_window": true,
+  "shutdown_after_minutes": 2
 }

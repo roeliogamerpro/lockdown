@@ -1,0 +1,9 @@
+{
+  "server": "https://lockdown.eeuwen.com",
+  "token": "a device token from Devices on the website (type: Other)",
+  "lamps": ["192.168.178.51"],
+  "plugs": ["192.168.178.94"],
+  "dim_minutes": 30,
+  "plug_off_after_minutes": 7,
+  "plug_on_at_unlock": true
+}

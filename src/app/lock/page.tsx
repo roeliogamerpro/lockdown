@@ -15,9 +15,9 @@ export const metadata: Metadata = { title: "Locked" };
 export default async function LockPage({
   searchParams,
 }: {
-  searchParams: Promise<{ token?: string; screen?: string; claude?: string }>;
+  searchParams: Promise<{ token?: string; screen?: string; claude?: string; shutdown?: string }>;
 }) {
-  const { token, screen, claude } = await searchParams;
+  const { token, screen, claude, shutdown } = await searchParams;
   const [device] = token ? await db.select({ id: devices.id }).from(devices).where(eq(devices.tokenHash, hashToken(token))) : [];
   if (!device || !token) {
     return (
@@ -32,6 +32,7 @@ export default async function LockPage({
       token={token}
       screen={screen === "extra" || screen === "warning" ? screen : "main"}
       claudeWindow={claude === "window"}
+      shutdownAt={Number(shutdown) || null}
     />
   );
 }
