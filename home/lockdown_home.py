@@ -98,8 +98,9 @@ def lamp_state(ip: str) -> dict | None:
     return (answer or {}).get("result")
 
 
-def set_power(ip: str, on: bool) -> None:
-    wiz(ip, "setPilot", {"state": on})
+def set_power(ip: str, on: bool, plug: bool = False) -> None:
+    # Sockets get "setState", as in the control deck (where that is what works for this socket); lamps "setPilot".
+    wiz(ip, "setState" if plug else "setPilot", {"state": on})
 
 
 def set_dim(ip: str, dimming: int) -> None:
@@ -165,7 +166,7 @@ class Home:
                 if plug_off_at <= now < unlock and not record.get("plugs_off"):
                     log.info("Bedtime: sockets off")
                     for ip in cfg["plugs"]:
-                        set_power(ip, False)
+                        set_power(ip, False, plug=True)
                     record["plugs_off"] = True
                 if plug_off_at <= now < unlock and not record.get("lamps_off"):
                     # The light goes last, after the sockets.
@@ -219,7 +220,7 @@ class Home:
 
     def plugs_on(self) -> None:
         for ip in self.config["plugs"]:
-            set_power(ip, True)
+            set_power(ip, True, plug=True)
 
     def tick_loop(self) -> None:
         while True:
