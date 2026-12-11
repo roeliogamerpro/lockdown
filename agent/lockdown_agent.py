@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import subprocess
 import sys
 import threading
@@ -215,6 +216,39 @@ def refresh_policies() -> None:
     )
 
 
+def _destroy(window) -> None:
+    try:
+        window.destroy()
+    except Exception as error:  # a window that is already gone
+        log.warning("Could not close a lock window: %s", error)
+
+
+def emergency_exit(reason: str) -> None:
+    """Last resort so a lock can never get stuck: start a fresh agent (which waits until this one is gone) and quit,
+    which closes every window of this one."""
+    log.error("Emergency exit: %s, restarting the agent", reason)
+    for handler in logging.getLogger().handlers:
+        handler.flush()
+    if IS_WINDOWS:
+        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+        subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--wait", "5"], creationflags=flags, cwd=HERE)
+    os._exit(3)
+
+
+def single_instance() -> bool:
+    """Only one agent at a time (Windows named mutex). False when another one already runs."""
+    if not IS_WINDOWS:
+        return True
+    import ctypes
+
+    global _MUTEX
+    _MUTEX = ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\LockdownAgent")
+    return ctypes.windll.kernel32.GetLastError() != 183  # ERROR_ALREADY_EXISTS
+
+
+_MUTEX = None
+
+
 def run_quiet(command: list[str]) -> None:
     if not IS_WINDOWS:
         log.info("[dry run] %s", " ".join(command))
@@ -298,32 +332,36 @@ class LockWindows:
 
         for i, screen in enumerate(screens):
             common = dict(frameless=True, on_top=True, easy_drag=False, background_color="#000000")
+            url = base + ("&claude=window" if i == 0 and claude else "" if i == 0 else "&screen=extra")
+            # Every monitor gets a full-screen lock window that can't take the focus: clicking it never brings it
+            # in front of the Claude window, and there is no gap to click through to the desktop.
+            protect(webview.create_window("Lockdown", url, screen=screen, fullscreen=True,
+                                          focus=bool(i == 0 and not claude), **common))
             if i == 0 and claude and screen:
-                # Main monitor: timer on the left 55 %, claude.ai on the right. Two windows, because claude.ai
-                # can't be shown inside another page.
-                split = int(screen.width * 0.55)
-                protect(webview.create_window("Lockdown", base + "&claude=window", x=screen.x, y=screen.y,
-                                              width=split, height=screen.height, focus=False, **common))
-                protect(webview.create_window("Claude", "https://claude.ai/new", x=screen.x + split, y=screen.y,
-                                              width=screen.width - split, height=screen.height, focus=True, **common))
-            else:
-                url = base if i == 0 else base + "&screen=extra"
-                protect(webview.create_window("Lockdown", url, screen=screen, fullscreen=True, focus=i == 0, **common))
+                # claude.ai on top of the right part of the main monitor (it can't be shown inside another page).
+                left = int(screen.width * 0.55)
+                protect(webview.create_window("Claude", "https://claude.ai/new", x=screen.x + left, y=screen.y,
+                                              width=screen.width - left, height=screen.height, focus=True, **common))
         log.info("Lock windows shown on %d screen(s)%s", len(screens), " with claude.ai" if claude else "")
 
     def hide(self) -> None:
         if not self.windows:
             return
         self.allow_close = True
-        for window in self.windows:
-            if window == "dry-run":
-                log.info("[dry run] hide lock windows")
-                continue
-            try:
-                window.destroy()
-            except Exception as error:  # a window that is already gone
-                log.warning("Could not close a lock window: %s", error)
-        self.windows = []
+        windows, self.windows = self.windows, []
+        if windows == ["dry-run"]:
+            log.info("[dry run] hide lock windows")
+            return
+        # Closing happens on the window thread; never let it hang the agent. If it doesn't finish in 8 seconds,
+        # the agent exits (Task Scheduler starts it again within a minute), and its windows close with it.
+        threads = [threading.Thread(target=_destroy, args=(w,), daemon=True) for w in windows]
+        for t in threads:
+            t.start()
+        deadline = time.time() + 8
+        for t in threads:
+            t.join(max(0.0, deadline - time.time()))
+        if any(t.is_alive() for t in threads):
+            emergency_exit("lock windows did not close")
         log.info("Lock windows closed")
 
     def show_warning(self) -> None:
@@ -366,14 +404,6 @@ class LockWindows:
             except Exception as error:
                 log.warning("Could not close the warning: %s", error)
         self.warning = None
-
-    def keep_on_top(self) -> None:
-        for window in self.windows:
-            if window != "dry-run":
-                try:
-                    window.on_top = True
-                except Exception:
-                    pass
 
 
 # ─── The agent ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -532,7 +562,6 @@ class Agent:
                     allowed = {name.lower() for name in self.config["messaging_apps"]}
                     blocked = [name for name in blocked if name.lower() not in allowed]
                 close_processes(blocked, reason="(blocked right now)")
-                self.lock_windows.keep_on_top()
 
     def stream_loop(self) -> None:
         """Server-Sent Events from /api/stream. Reconnects by itself, waiting a bit longer after every failure."""
@@ -570,14 +599,38 @@ class Agent:
             self.stop.wait(backoff)
             backoff = min(backoff * 2, 30)
 
+    def watchdog_loop(self) -> None:
+        """Independent of the other threads (which could be stuck): if lock windows are open while nothing should be
+        locked, for more than 15 seconds, the agent exits so the windows go away."""
+        stale_since = None
+        while not self.stop.wait(3):
+            now = self.now()
+            session, bedtime = self.session, self.bedtime
+            should_lock = bool(bedtime and bedtime["phase"] == "locked" and now < bedtime["unlock_at"] + 5) or bool(
+                session and session["mode"] == "desk" and now < session["ends_at"] + 5 and phase_at(session, now) == "work"
+            )
+            if self.lock_windows.windows and not should_lock:
+                stale_since = stale_since or time.time()
+                if time.time() - stale_since > 15:
+                    emergency_exit("lock windows still open while nothing should be locked")
+            else:
+                stale_since = None
+
     def start_threads(self) -> None:
         self.cleanup_leftovers()
+        threading.Thread(target=self.watchdog_loop, name="watchdog", daemon=True).start()
         threading.Thread(target=self.stream_loop, name="stream", daemon=True).start()
         threading.Thread(target=self.enforce_loop, name="enforce", daemon=True).start()
 
 
 def main() -> None:
+    if "--wait" in sys.argv:
+        # Started by emergency_exit: give the old agent time to quit first.
+        time.sleep(float(sys.argv[sys.argv.index("--wait") + 1]))
     setup_logging()
+    if not single_instance():
+        log.info("Another Lockdown agent is already running; this one stops.")
+        return
     config = load_config()
     agent = Agent(config)
     log.info("Lockdown agent starting (%s)", "Windows" if IS_WINDOWS else "dry run")

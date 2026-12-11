@@ -98,7 +98,8 @@ export function LockScreen({
 
   return (
     <main className={`grid h-screen grid-cols-1 gap-6 bg-black p-8 ${claudeWindow ? "" : "lg:grid-cols-[1fr_minmax(380px,40%)]"}`}>
-      <section className="flex flex-col items-center justify-center gap-6 select-none">
+      {/* With claude.ai in its own window over the right 45 %, the timer stays in the left part. */}
+      <section className={`flex flex-col items-center justify-center gap-6 select-none ${claudeWindow ? "w-[55%]" : ""}`}>
         {session ? (
           <>
             <p className="text-sm tracking-[0.3em] text-zinc-500 uppercase">Lockdown</p>
