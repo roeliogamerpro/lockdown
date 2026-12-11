@@ -63,7 +63,8 @@ How it locks:
   Claude) until the unlock time. Holding the button for 5 seconds unlocks, and the night counts as "unlocked".
 - **PC mode:** Chrome, Edge, Brave and Firefox policies under `HKLM\SOFTWARE\Policies`: block everything, allow
   your sites (and their subdomains) plus the Lockdown site itself. The browser is closed once at the start so it
-  picks up the list; Chrome and Edge restore your tabs if "Continue where you left off" is on. A site that logs in
+  picks up the list; Chrome and Edge restore your tabs if "Continue where you left off" is on. Opera (GX) ignores
+  these policies, so it is closed during PC mode: study in Edge or Chrome. A site that logs in
   through another domain (for example Google) needs that domain in the list too.
 - If the server can't be reached, the PC still unlocks on time. After a crash or reboot the agent undoes leftover
   blocks before anything else.

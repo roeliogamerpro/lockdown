@@ -101,6 +101,9 @@ CHROMIUM_KEYS = {
 }
 FIREFOX_KEY = r"SOFTWARE\Policies\Mozilla\Firefox\WebsiteFilter"
 BROWSER_PROCESSES = ["chrome.exe", "msedge.exe", "brave.exe", "firefox.exe"]
+# Browsers that ignore these policies (Opera and Opera GX): closed for as long as PC mode runs, so studying happens in
+# Edge, Chrome, Brave or Firefox, where the site list works.
+UNLIMITED_BROWSERS = ["opera.exe"]
 
 
 def policy_lists(sites: list[str], server_host: str) -> dict[str, list[str]]:
@@ -520,7 +523,11 @@ class Agent:
                 in_break = self.in_break()
                 busy = bedtime_locked or bool(self.session)
             if busy:
-                blocked = self.config["blocked_apps"]
+                blocked = list(self.config["blocked_apps"])
+                with self.lock:
+                    pc_focus = bool(self.session and self.session["mode"] == "pc" and not in_break)
+                if pc_focus:
+                    blocked += UNLIMITED_BROWSERS
                 if in_break and not bedtime_locked:
                     allowed = {name.lower() for name in self.config["messaging_apps"]}
                     blocked = [name for name in blocked if name.lower() not in allowed]
