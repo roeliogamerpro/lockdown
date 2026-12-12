@@ -1,5 +1,6 @@
 package nl.roel.lockdown
 
+import android.app.AlarmManager
 import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
@@ -68,6 +69,8 @@ class LockdownService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var awaySince: Long? = null
     private var lastStatusKey = ""
+    /** The first state after this service started: the moment to check how the previous run ended. */
+    private var firstState = true
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -97,6 +100,33 @@ class LockdownService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+
+    /**
+     * Lockdown swiped away from the recent apps. During focus that is quitting: the session is given up right away
+     * (or tonight counts as missed), before Android can stop the process. The service is also restarted, in case
+     * the phone kills it along with the app.
+     */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val current = state.value
+        val reason = current?.let { lockReason(it, now()) }
+        if (reason != null) {
+            val worker = Thread { fail(reason, swiped = true) }
+            worker.start()
+            worker.join(4_000)
+        }
+        scheduleRestart()
+        super.onTaskRemoved(rootIntent)
+    }
+
+    private fun scheduleRestart() {
+        val intent = PendingIntent.getForegroundService(
+            this, 1, Intent(this, LockdownService::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        runCatching {
+            getSystemService(AlarmManager::class.java).set(AlarmManager.ELAPSED_REALTIME, android.os.SystemClock.elapsedRealtime() + 3_000, intent)
+        }
+    }
 
     override fun onDestroy() {
         unregisterReceiver(screenReceiver)
@@ -131,6 +161,10 @@ class LockdownService : Service() {
                                     val parsed = parseState(data.toString())
                                     offset = parsed.serverTime - System.currentTimeMillis()
                                     state.value = parsed
+                                    if (firstState) {
+                                        firstState = false
+                                        checkDiedWhileAway(parsed)
+                                    }
                                     updateStatus(force = true)
                                 }
                                 event = "message"
@@ -172,6 +206,7 @@ class LockdownService : Service() {
             if (reason != null && using && away && !inCall) {
                 val since = awaySince ?: now.also {
                     awaySince = it
+                    Prefs.setAway(this, if (reason == "focus") current.session?.id ?: "focus" else "bedtime", it)
                     deadline.value = it + GRACE_MS
                     bringToFront()
                     alert(
@@ -184,20 +219,42 @@ class LockdownService : Service() {
                     fail(reason)
                     awaySince = null
                     deadline.value = null
+                    Prefs.clearAway(this)
                 }
             } else if (awaySince != null) {
                 awaySince = null
                 deadline.value = null
+                Prefs.clearAway(this)
                 cancelAlert()
             }
             updateStatus()
         }
     }
 
-    private fun fail(reason: String) {
+    /**
+     * The app was stopped (swiped away, killed) while the phone was being used outside Lockdown during a lock that
+     * is still running: that counts as leaving, so the countdown can't be escaped by killing the app.
+     */
+    private fun checkDiedWhileAway(current: LiveState) {
+        val (key, _) = Prefs.away(this) ?: return
+        Prefs.clearAway(this)
+        val reason = lockReason(current, now()) ?: return
+        val sameLock = if (reason == "focus") current.session?.id == key else key == "bedtime"
+        if (sameLock) fail(reason)
+    }
+
+    private fun fail(reason: String, swiped: Boolean = false) {
+        Prefs.clearAway(this)
         if (reason == "focus") {
             val error = Api.send(this, "/api/session?reason=left_app", "DELETE")
-            alert("Sessie verloren", if (error == null) "Je verliet Lockdown tijdens je focus." else "Kon de server niet bereiken: $error")
+            alert(
+                "Sessie verloren",
+                when {
+                    error != null -> "Kon de server niet bereiken: $error"
+                    swiped -> "Je sloot Lockdown af tijdens je focus."
+                    else -> "Je verliet Lockdown tijdens je focus."
+                },
+            )
         } else {
             Api.send(this, "/api/bedtime", "POST", JSONObject().put("action", "unlock"))
             alert("Bedtijd gemist", "Je gebruikte je telefoon tijdens de bedtijd.")
