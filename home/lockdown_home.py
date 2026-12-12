@@ -233,7 +233,12 @@ class Home:
     def stream_loop(self) -> None:
         """Server-Sent Events from /api/stream; reconnects by itself."""
         url = f"{self.config['server']}/api/stream"
-        headers = {"Authorization": f"Bearer {self.config['token']}", "Accept": "text/event-stream"}
+        # Cloudflare refuses Python's default user agent (HTTP 403), so send our own.
+        headers = {
+            "Authorization": f"Bearer {self.config['token']}",
+            "Accept": "text/event-stream",
+            "User-Agent": "LockdownHome/1.0",
+        }
         backoff = 1.0
         while True:
             try:
