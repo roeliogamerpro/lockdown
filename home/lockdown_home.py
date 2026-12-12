@@ -289,6 +289,10 @@ def main() -> None:
             else:
                 set_power(ip, False)
         return
+    # At every start: can the lamps and sockets be reached? (Only reads their state, changes nothing.)
+    for ip in config["lamps"] + config["plugs"]:
+        state = lamp_state(ip)
+        log.info("WiZ %s %s", ip, f"answers: {state}" if state else "does NOT answer (offline, or not reachable from here)")
     home = Home(config)
     threading.Thread(target=home.stream_loop, daemon=True).start()
     home.tick_loop()
