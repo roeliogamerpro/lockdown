@@ -76,7 +76,9 @@ class LockdownService : Service() {
         override fun onReceive(context: Context, intent: Intent) {
             // Unlocked during a session: straight back to Lockdown.
             val current = state.value ?: return
-            if (lockReason(current, now()) != null && (!appVisible || WindowWatcher.otherAppVisible)) bringToFront()
+            val reason = lockReason(current, now())
+            val inClaude = reason == "focus" && WindowWatcher.claudeVisible && !WindowWatcher.otherAppVisible
+            if (reason != null && !inClaude && (!appVisible || WindowWatcher.otherAppVisible)) bringToFront()
         }
     }
 
@@ -97,6 +99,7 @@ class LockdownService : Service() {
         )
         scope.launch { streamLoop() }
         scope.launch { watchLoop() }
+        scope.launch { healthLoop() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
@@ -188,6 +191,15 @@ class LockdownService : Service() {
         }
     }
 
+    /** Sends the band's numbers every 15 minutes, while the app is closed too. */
+    private suspend fun healthLoop() {
+        delay(20_000)
+        while (scope.isActive) {
+            runCatching { HealthSync.sync(this) }
+            delay(15 * 60_000L)
+        }
+    }
+
     /** Every second: is the phone being used outside Lockdown while it shouldn't be? */
     private suspend fun watchLoop() {
         val power = getSystemService(PowerManager::class.java)
@@ -202,7 +214,9 @@ class LockdownService : Service() {
             val using = power.isInteractive && !keyguard.isKeyguardLocked
             WindowWatcher.refresh()
             // Away: not on screen, another app's window over it (pop-up view), or something else has the focus.
-            val away = !appVisible || !appFocused || WindowWatcher.otherAppVisible
+            // During focus the Claude app is allowed (on its own or next to Lockdown), as long as nothing else shows.
+            val inClaude = reason == "focus" && WindowWatcher.claudeVisible && !WindowWatcher.otherAppVisible
+            val away = (!appVisible || !appFocused || WindowWatcher.otherAppVisible) && !inClaude
             if (reason != null && using && away && !inCall) {
                 val since = awaySince ?: now.also {
                     awaySince = it

@@ -20,6 +20,8 @@
 
     <queries>
         <package android:name="com.google.android.apps.healthdata" />
+        <!-- The Claude app: the one other app you may use during focus. -->
+        <package android:name="com.anthropic.claude" />
     </queries>
 
     <application

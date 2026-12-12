@@ -334,9 +334,8 @@ class LockWindows:
         if claude and len(screens) >= 2 and screens[1] is not None:
             # Two or more monitors: the timer fills the main one, claude.ai fills the second.
             protect(webview.create_window("Lockdown", base + "&claude=screen", screen=screens[0], fullscreen=True, focus=False, **common))
-            s2 = screens[1]
-            protect(webview.create_window("Claude", "https://claude.ai/new", x=s2.x, y=s2.y, width=s2.width, height=s2.height,
-                                          focus=True, **common))
+            # Real full screen (not a window sized to the monitor), so there are no edges left at the sides.
+            protect(webview.create_window("Claude", "https://claude.ai/new", screen=screens[1], fullscreen=True, focus=True, **common))
             for screen in screens[2:]:
                 protect(webview.create_window("Lockdown", base + "&screen=extra", screen=screen, fullscreen=True, focus=False, **common))
         else:

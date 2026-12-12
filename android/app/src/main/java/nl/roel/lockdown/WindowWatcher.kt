@@ -12,8 +12,14 @@ import android.view.accessibility.AccessibilityWindowInfo
 class WindowWatcher : AccessibilityService() {
     companion object {
         @Volatile var instance: WindowWatcher? = null
-        /** Another app has a window on screen (pop-up view, split screen, recents, …). */
+        /** Apps you may switch to during focus: only Claude, to help with your work. */
+        val ALLOWED = setOf("com.anthropic.claude")
+
+        /** Another app (not an allowed one) has a window on screen (pop-up view, split screen, recents, …). */
         @Volatile var otherAppVisible = false
+
+        /** The Claude app has a window on screen. */
+        @Volatile var claudeVisible = false
 
         fun refresh() {
             instance?.check()
@@ -34,15 +40,15 @@ class WindowWatcher : AccessibilityService() {
     override fun onDestroy() {
         instance = null
         otherAppVisible = false
+        claudeVisible = false
         super.onDestroy()
     }
 
     fun check() {
-        otherAppVisible = runCatching {
-            windows.any { window ->
-                window.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
-                    window.root?.packageName?.toString()?.let { it != packageName } == true
-            }
-        }.getOrDefault(false)
+        val apps = runCatching {
+            windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }.mapNotNull { it.root?.packageName?.toString() }
+        }.getOrDefault(emptyList())
+        otherAppVisible = apps.any { it != packageName && it !in ALLOWED }
+        claudeVisible = apps.any { it in ALLOWED }
     }
 }

@@ -38,12 +38,12 @@ object HealthSync {
 
     fun available(context: Context) = HealthConnectClient.getSdkStatus(context) == HealthConnectClient.SDK_AVAILABLE
 
-    /** Every hour in the background. */
+    /** Every 15 minutes in the background (the shortest Android allows), next to the service's own sync. */
     fun schedule(context: Context) {
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(
             "health-sync",
-            ExistingPeriodicWorkPolicy.KEEP,
-            PeriodicWorkRequestBuilder<HealthWorker>(1, TimeUnit.HOURS).build(),
+            ExistingPeriodicWorkPolicy.UPDATE,
+            PeriodicWorkRequestBuilder<HealthWorker>(15, TimeUnit.MINUTES).build(),
         )
     }
 

@@ -14,7 +14,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import android.annotation.SuppressLint
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,6 +42,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -61,6 +69,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
 import kotlinx.coroutines.Dispatchers
@@ -69,10 +78,17 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
-private val Accent = Color(0xFFF43F5E)
+// The same neon light-blue on navy as the website.
+private val Accent = Color(0xFF45E4FF)
+private val AccentSoft = Color(0xFF8EF3FF)
+private val Bad = Color(0xFFA98BFF)
 private val Amber = Color(0xFFFBBF24)
-private val Card = Color(0xFF18181B)
-private val Muted = Color(0xFFA1A1AA)
+private val Bg = Color(0xFF050B17)
+private val Card = Color(0xFF0E192D)
+private val Line = Color(0xFF2A3C58)
+private val Muted = Color(0xFF7891B2)
+
+private const val CLAUDE_PACKAGE = "com.anthropic.claude"
 
 class MainActivity : ComponentActivity() {
     private var started = false
@@ -84,8 +100,20 @@ class MainActivity : ComponentActivity() {
         LockdownService.start(this)
         if (Prefs.token(this) != null) HealthSync.schedule(this)
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = Color(0xFF09090B), surface = Card)) {
-                Box(Modifier.fillMaxSize().background(Color(0xFF09090B)).safeDrawingPadding()) {
+            val colors = darkColorScheme(
+                primary = Accent,
+                onPrimary = Bg,
+                secondaryContainer = Accent.copy(alpha = 0.18f),
+                onSecondaryContainer = AccentSoft,
+                background = Bg,
+                surface = Card,
+                onSurface = Color.White,
+                onSurfaceVariant = Muted,
+                outline = Line,
+                error = Bad,
+            )
+            MaterialTheme(colorScheme = colors) {
+                Box(Modifier.fillMaxSize().background(Bg).safeDrawingPadding()) {
                     var configured by remember { mutableStateOf(Prefs.token(this@MainActivity) != null) }
                     if (!configured) SetupScreen { configured = true; LockdownService.start(this@MainActivity); HealthSync.schedule(this@MainActivity) }
                     else MainScreen(resumes.intValue)
@@ -161,6 +189,11 @@ private fun MainScreen(resumes: Int) {
     }
     val scope = rememberCoroutineScope()
     var message by remember { mutableStateOf<String?>(null) }
+    var claudeInApp by remember { mutableStateOf(false) }
+    if (claudeInApp) {
+        ClaudeScreen(state, now) { claudeInApp = false }
+        return
+    }
     fun call(path: String, method: String, body: JSONObject? = null) {
         scope.launch {
             message = withContext(Dispatchers.IO) { Api.send(context, path, method, body) }
@@ -172,13 +205,13 @@ private fun MainScreen(resumes: Int) {
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Lockdown", fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
-            Box(Modifier.size(9.dp).clip(CircleShape).background(if (connected) Color(0xFF34D399) else Color(0xFF52525B)))
+            Text("Lockdown", fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = AccentSoft)
+            Box(Modifier.size(9.dp).clip(CircleShape).background(if (connected) Accent else Line))
         }
 
         deadline?.let {
-            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Accent).padding(16.dp)) {
-                Text("Blijf in Lockdown: nog ${clock(it - now)}", color = Color.White, fontWeight = FontWeight.SemiBold)
+            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Bad).padding(16.dp)) {
+                Text("Blijf in Lockdown: nog ${clock(it - now)}", color = Bg, fontWeight = FontWeight.SemiBold)
             }
         }
 
@@ -189,30 +222,73 @@ private fun MainScreen(resumes: Int) {
             current.bedtime.phase == "locked" && current.bedtime.status == "scheduled" -> BedtimePanel(current, now) {
                 call("/api/bedtime", "POST", JSONObject().put("action", "unlock"))
             }
-            current.session != null && now < current.session.endsAt -> SessionPanel(current, now) {
+            current.session != null && now < current.session.endsAt -> SessionPanel(
+                current,
+                now,
+                onClaude = { if (!openClaudeApp(context)) claudeInApp = true },
+            ) {
                 call("/api/session", "DELETE")
             }
             else -> StartPanel(current) { body -> call("/api/session", "POST", body) }
         }
-        message?.let { Text(it, color = Accent) }
+        message?.let { Text(it, color = Bad) }
 
         if (reason == null) {
-            HealthPanel()
+            HealthPanel(resumes)
             PermissionsPanel(resumes)
         }
+    }
+}
+
+/** Opens the Claude app if it's installed (allowed during focus). False: not installed. */
+private fun openClaudeApp(context: android.content.Context): Boolean {
+    val intent = context.packageManager.getLaunchIntentForPackage(CLAUDE_PACKAGE) ?: return false
+    context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    return true
+}
+
+/** claude.ai inside Lockdown, for when the Claude app isn't installed: you never leave the app. */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun ClaudeScreen(state: LiveState?, now: Long, onBack: () -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().background(Card).padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            OutlinedButton(onClick = onBack) { Text("Terug naar de timer") }
+            val session = state?.session
+            if (session != null) {
+                val phase = phaseAt(session, now)
+                Text(clock(phase.endsAt - now), color = AccentSoft, fontFamily = FontFamily.Monospace, fontSize = 20.sp)
+            }
+        }
+        AndroidView(
+            factory = { ctx ->
+                WebView(ctx).apply {
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    webViewClient = WebViewClient()
+                    loadUrl("https://claude.ai/new")
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
     }
 }
 
 @Composable
 private fun Panel(content: @Composable () -> Unit) {
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Card).padding(20.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Card)
+            .border(1.dp, Accent.copy(alpha = 0.15f), RoundedCornerShape(20.dp)).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) { content() }
 }
 
 @Composable
-private fun SessionPanel(state: LiveState, now: Long, onGiveUp: () -> Unit) {
+private fun SessionPanel(state: LiveState, now: Long, onClaude: () -> Unit, onGiveUp: () -> Unit) {
     val session = state.session ?: return
     val phase = phaseAt(session, now)
     Panel {
@@ -224,13 +300,18 @@ private fun SessionPanel(state: LiveState, now: Long, onGiveUp: () -> Unit) {
             },
             color = if (phase.isBreak) Amber else Muted, fontSize = 13.sp, letterSpacing = 2.sp,
         )
-        Text(clock(phase.endsAt - now), fontSize = 72.sp, fontFamily = FontFamily.Monospace, color = Color.White)
+        Text(clock(phase.endsAt - now), fontSize = 72.sp, fontFamily = FontFamily.Monospace, color = AccentSoft)
         if (session.task.isNotBlank()) Text(session.task, color = Color.White, fontSize = 18.sp)
         Text(
             if (phase.isBreak) "Je mag de app nu uit: berichten zijn toegestaan."
-            else "Blijf in deze app. Scherm uit mag; een andere app, split screen of een pop-upvenster niet.",
+            else "Blijf in deze app of in Claude. Scherm uit mag; een andere app, split screen of een pop-upvenster niet.",
             color = Muted,
         )
+        Button(
+            onClick = onClaude,
+            modifier = Modifier.fillMaxWidth().height(50.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Bg),
+        ) { Text("Open Claude", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
         if (session.pomodoro != null) Text("Sessie klaar over ${clock(session.endsAt - now)}", color = Muted, fontSize = 13.sp)
         HoldButton("Houd 3 s ingedrukt om op te geven", 3_000, onGiveUp)
     }
@@ -250,35 +331,54 @@ private fun BedtimePanel(state: LiveState, now: Long, onUnlock: () -> Unit) {
 @Composable
 private fun StartPanel(state: LiveState, onStart: (JSONObject) -> Unit) {
     var mode by remember { mutableStateOf("desk") }
+    var pomodoro by remember { mutableStateOf(true) }
+    var work by remember { mutableIntStateOf(30) }
+    var pause by remember { mutableIntStateOf(5) }
     var rounds by remember { mutableIntStateOf(2) }
+    var minutes by remember { mutableIntStateOf(45) }
+    var task by remember { mutableStateOf("") }
     var sites by remember { mutableStateOf("") }
     Panel {
         Text("Nieuwe sessie", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(mode == "desk", { mode = "desk" }, label = { Text("Aan mijn bureau") })
-            FilterChip(mode == "pc", { mode = "pc" }, label = { Text("Op mijn pc") })
+            FilterChip(mode == "desk", { mode = "desk" }, label = { Text("Aan mijn bureau") }, colors = chipColors())
+            FilterChip(mode == "pc", { mode = "pc" }, label = { Text("Op mijn pc") }, colors = chipColors())
         }
+        OutlinedTextField(task, { task = it }, label = { Text("Waar werk je aan? (mag leeg)") }, singleLine = true,
+            modifier = Modifier.fillMaxWidth(), colors = fieldColors())
         if (mode == "pc") {
-            OutlinedTextField(sites, { sites = it }, label = { Text("Sites (bv. wiskundeacademie.nl)") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(sites, { sites = it }, label = { Text("Sites (bv. wiskundeacademie.nl)") },
+                modifier = Modifier.fillMaxWidth(), colors = fieldColors())
         }
-        Text("Rondes van 30 min focus + 5 min berichtenpauze", color = Muted, fontSize = 13.sp)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(1, 2, 3, 4).forEach { n -> FilterChip(rounds == n, { rounds = n }, label = { Text("${n}×") }) }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Column(Modifier.weight(1f)) {
+                Text("Pomodoro", color = Color.White)
+                Text("Focus met berichtenpauzes ertussen", color = Muted, fontSize = 13.sp)
+            }
+            Switch(pomodoro, { pomodoro = it }, colors = SwitchDefaults.colors(checkedTrackColor = Accent.copy(alpha = 0.4f), checkedThumbColor = AccentSoft))
+        }
+        if (pomodoro) {
+            Stepper("Focus per ronde", work, "min", 5, 120, 5) { work = it }
+            Stepper("Berichtenpauze", pause, "min", 1, 30, 1) { pause = it }
+            Stepper("Rondes", rounds, "×", 1, 12, 1) { rounds = it }
+            Text("Totaal ${work * rounds + pause * (rounds - 1)} min, waarvan ${work * rounds} min focus", color = Muted, fontSize = 13.sp)
+        } else {
+            Stepper("Duur", minutes, "min", 5, 240, 5) { minutes = it }
         }
         Button(
             onClick = {
-                onStart(
-                    JSONObject()
-                        .put("mode", mode)
-                        .put("minutes", 30)
-                        .put("allowedSites", if (mode == "pc") sites else "")
-                        .put("pomodoro", JSONObject().put("workMinutes", 30).put("breakMinutes", 5).put("rounds", rounds)),
-                )
+                val body = JSONObject()
+                    .put("mode", mode)
+                    .put("task", task)
+                    .put("allowedSites", if (mode == "pc") sites else "")
+                if (pomodoro) body.put("minutes", work).put("pomodoro", JSONObject().put("workMinutes", work).put("breakMinutes", pause).put("rounds", rounds))
+                else body.put("minutes", minutes)
+                onStart(body)
             },
             enabled = mode == "desk" || sites.isNotBlank(),
             modifier = Modifier.fillMaxWidth().height(52.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Accent),
-        ) { Text("Lock down", fontSize = 17.sp) }
+            colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Bg),
+        ) { Text("Lock down", fontSize = 17.sp, fontWeight = FontWeight.SemiBold) }
         val b = state.bedtime
         if (b.targetAt != null && b.status == "scheduled") {
             Text(
@@ -289,8 +389,37 @@ private fun StartPanel(state: LiveState, onStart: (JSONObject) -> Unit) {
     }
 }
 
+/** A number with − and + buttons. */
 @Composable
-private fun HealthPanel() {
+private fun Stepper(label: String, value: Int, unit: String, min: Int, max: Int, step: Int, onChange: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, color = Color.White, modifier = Modifier.weight(1f))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(onClick = { onChange((value - step).coerceAtLeast(min)) }, enabled = value > min) { Text("−") }
+            Text("$value $unit", color = AccentSoft, fontFamily = FontFamily.Monospace, fontSize = 17.sp,
+                modifier = Modifier.padding(horizontal = 2.dp))
+            OutlinedButton(onClick = { onChange((value + step).coerceAtMost(max)) }, enabled = value < max) { Text("+") }
+        }
+    }
+}
+
+@Composable
+private fun chipColors() = FilterChipDefaults.filterChipColors(
+    selectedContainerColor = Accent.copy(alpha = 0.18f),
+    selectedLabelColor = AccentSoft,
+    labelColor = Muted,
+)
+
+@Composable
+private fun fieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = Accent,
+    unfocusedBorderColor = Line,
+    focusedLabelColor = AccentSoft,
+    cursorColor = Accent,
+)
+
+@Composable
+private fun HealthPanel(resumes: Int) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var text by remember { mutableStateOf(Prefs.lastHealth(context) ?: "Nog niet gesynchroniseerd") }
@@ -308,7 +437,8 @@ private fun HealthPanel() {
             busy = false
         }
     }
-    LaunchedEffect(Unit) { if (HealthSync.available(context)) sync() }
+    // Every time the app comes to the front; the service and a background job also sync every 15 minutes.
+    LaunchedEffect(resumes) { if (HealthSync.available(context)) sync() }
     Panel {
         Text("Band (Health Connect)", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
         Text(text, color = Muted)
@@ -372,7 +502,7 @@ private fun HoldButton(text: String, ms: Long, onDone: () -> Unit) {
     var progress by remember { mutableFloatStateOf(0f) }
     val scope = rememberCoroutineScope()
     Box(
-        Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF27272A))
+        Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(16.dp)).background(Line)
             .pointerInput(Unit) {
                 detectTapGestures(onPress = {
                     val job = scope.launch {
@@ -392,7 +522,7 @@ private fun HoldButton(text: String, ms: Long, onDone: () -> Unit) {
                 })
             },
     ) {
-        Box(Modifier.fillMaxHeight().fillMaxWidth(progress).background(Accent.copy(alpha = 0.45f)))
+        Box(Modifier.fillMaxHeight().fillMaxWidth(progress).background(Accent.copy(alpha = 0.35f)))
         Text(text, Modifier.align(Alignment.Center).padding(horizontal = 12.dp), color = Color.White, textAlign = TextAlign.Center)
     }
 }
