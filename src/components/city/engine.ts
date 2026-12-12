@@ -258,7 +258,7 @@ export class CityEngine {
       const dy = e.clientY - this.dragging.y;
       if (Math.abs(dx) > 4 || Math.abs(dy) > 4) this.dragging.moved = true;
       // Left/right turns around the island, up/down tilts between a low view and straight down.
-      this.azimuth = this.dragging.azimuth - dx * 0.008;
+      this.azimuth = this.dragging.azimuth + dx * 0.008;
       this.elevation = THREE.MathUtils.clamp(this.dragging.elevation + dy * 0.006, MIN_ELEVATION, MAX_ELEVATION);
     });
     el.addEventListener("pointerup", (e) => {
