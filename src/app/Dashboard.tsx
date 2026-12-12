@@ -7,6 +7,7 @@ import { Chat } from "@/components/Chat";
 import { HoldButton } from "@/components/HoldButton";
 import { Timer } from "@/components/Timer";
 import { useLive, useNow, type LiveState } from "@/components/useLive";
+import { CALORIE_GOAL, STEP_GOAL } from "@/lib/cityCatalog";
 import type { History } from "@/lib/history";
 import { StartForm } from "./StartForm";
 
@@ -15,6 +16,12 @@ function hoursMinutes(minutes: number | null) {
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
   return h ? `${h}h ${String(m).padStart(2, "0")}m` : `${m}m`;
+}
+
+/** "Goal reached" or how much is left, for the step and calorie tiles. */
+function goalText(value: number | null, goal: number, unit: string) {
+  if ((value ?? 0) >= goal) return "Goal reached · +25 coins, +2 gems";
+  return `${number(goal - (value ?? 0))} ${unit} to the goal of ${number(goal)}`;
 }
 
 function number(n: number | null) {
@@ -99,8 +106,8 @@ export function Dashboard({ initialState, initialHistory }: { initialState: Live
 
       <section className="mt-4 grid grid-cols-2 gap-4 md:grid-cols-5">
         <Tile label="Focus today" value={hoursMinutes(today.focusMinutes)} sub={`${today.completed} done · ${today.gaveUp} given up`} />
-        <Tile label="Steps today" value={number(today.steps)} />
-        <Tile label="Calories today" value={today.calories === null ? "–" : `${number(today.calories)} kcal`} />
+        <Tile label="Steps today" value={number(today.steps)} sub={goalText(today.steps, STEP_GOAL, "steps")} />
+        <Tile label="Calories today" value={today.calories === null ? "–" : `${number(today.calories)} kcal`} sub={goalText(today.calories, CALORIE_GOAL, "kcal")} />
         <Tile label="Sleep last night" value={hoursMinutes(today.sleepMinutes)} />
         <Tile label="Bedtimes made" value={judged.length ? `${made} / ${judged.length}` : "–"} sub="last two weeks" />
       </section>

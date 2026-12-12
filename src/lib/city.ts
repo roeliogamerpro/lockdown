@@ -1,25 +1,31 @@
 import "server-only";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, gte } from "drizzle-orm";
 import { db } from "@/db";
 import { focusSessions, healthDays, settings } from "@/db/schema";
 import { nightSummaries } from "./bedtime";
 import {
   applyAction,
+  CALORIE_GOAL,
   COINS_PER_FOCUS_MINUTE,
   GEMS_PER_BEDTIME_MADE,
   GEMS_PER_SLEEP_HOUR,
+  GOAL_COINS,
+  GOAL_GEMS,
   starterCity,
   START_COINS,
+  STEP_GOAL,
   type CityAction,
   type CityState,
   type Wallet,
 } from "./cityCatalog";
+import { localDay } from "./time";
 
 async function loadState(): Promise<CityState> {
   const [row] = await db.select().from(settings).where(eq(settings.key, "city"));
-  if (row?.value && (row.value as CityState).v === 1) return row.value as CityState;
+  if (row?.value && (row.value as CityState).v === 2) return row.value as CityState;
+  // No city yet, or one from an older version: start over with an empty island.
   const fresh = starterCity();
-  await db.insert(settings).values({ key: "city", value: fresh }).onConflictDoNothing();
+  await saveState(fresh);
   return fresh;
 }
 
@@ -31,28 +37,41 @@ async function saveState(state: CityState) {
 }
 
 /**
- * Everything earned, worked out from the history each time, so nothing can be counted twice:
- * a coin per minute of finished focus, a gem per hour slept and three per bedtime made.
+ * Everything earned since the city was founded, worked out from the history each time so nothing is counted
+ * twice: a coin per minute of finished focus, a gem per hour slept, three per bedtime made, and for every day
+ * the step or calorie goal was reached 25 coins and 2 gems.
  */
-async function earnings() {
-  const [focus] = await db
-    .select({ minutes: sql<number>`coalesce(sum(${focusSessions.plannedMinutes}), 0)::int` })
-    .from(focusSessions)
-    .where(and(eq(focusSessions.result, "completed")));
-  const [sleep] = await db
-    .select({ hours: sql<number>`coalesce(sum(floor(coalesce(${healthDays.sleepMinutes}, 0) / 60.0)), 0)::int` })
-    .from(healthDays);
-  const nights = await nightSummaries(366);
-  const made = nights.filter((n) => n.result === "made").length;
-  return { focusMinutes: Number(focus.minutes), sleepHours: Number(sleep.hours), bedtimesMade: made };
+async function earnings(since: Date) {
+  const sinceDay = localDay(since);
+  const [sessions, health, nights] = await Promise.all([
+    db
+      .select({ minutes: focusSessions.plannedMinutes })
+      .from(focusSessions)
+      .where(and(eq(focusSessions.result, "completed"), gte(focusSessions.endedAt, since))),
+    db.select().from(healthDays).where(gte(healthDays.day, sinceDay)),
+    nightSummaries(366),
+  ]);
+  const today = localDay(new Date());
+  const todayRow = health.find((h) => h.day === today);
+  return {
+    focusMinutes: sessions.reduce((sum, s) => sum + s.minutes, 0),
+    // A day's sleep is the night before it, so the founding day's own sleep happened before the city existed.
+    sleepHours: health.filter((h) => h.day > sinceDay).reduce((sum, h) => sum + Math.floor((h.sleepMinutes ?? 0) / 60), 0),
+    bedtimesMade: nights.filter((n) => n.night >= sinceDay && n.result === "made").length,
+    stepGoals: health.filter((h) => (h.steps ?? 0) >= STEP_GOAL).length,
+    calorieGoals: health.filter((h) => (h.calories ?? 0) >= CALORIE_GOAL).length,
+    today: { steps: todayRow?.steps ?? null, calories: todayRow?.calories ?? null },
+  };
 }
 
 export async function getCity() {
-  const [state, earned] = await Promise.all([loadState(), earnings()]);
+  const state = await loadState();
+  const earned = await earnings(new Date(state.createdAt));
+  const goals = earned.stepGoals + earned.calorieGoals;
   const wallet: Wallet = {
     ...earned,
-    coins: START_COINS + earned.focusMinutes * COINS_PER_FOCUS_MINUTE - state.spentCoins,
-    gems: earned.sleepHours * GEMS_PER_SLEEP_HOUR + earned.bedtimesMade * GEMS_PER_BEDTIME_MADE - state.spentGems,
+    coins: START_COINS + earned.focusMinutes * COINS_PER_FOCUS_MINUTE + goals * GOAL_COINS - state.spentCoins,
+    gems: earned.sleepHours * GEMS_PER_SLEEP_HOUR + earned.bedtimesMade * GEMS_PER_BEDTIME_MADE + goals * GOAL_GEMS - state.spentGems,
   };
   return { state, wallet };
 }

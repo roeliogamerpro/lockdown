@@ -5,13 +5,17 @@ import { useEffect, useState } from "react";
 import type { WeatherMode } from "@/components/city/weather";
 import { CityScene, type CityData } from "@/components/city/CityScene";
 import {
+  CALORIE_GOAL,
   COINS_PER_FOCUS_MINUTE,
   eraInfo,
   ERAS,
   GEMS_PER_BEDTIME_MADE,
   GEMS_PER_SLEEP_HOUR,
+  GOAL_COINS,
+  GOAL_GEMS,
   KINDS,
   population,
+  STEP_GOAL,
   tileValue,
   upgradeCost,
   type CityAction,
@@ -167,6 +171,12 @@ export function CityBuilder({ initial }: { initial: CityData }) {
           <p className="flex items-center gap-2"><Coin /> {COINS_PER_FOCUS_MINUTE} per minute of finished focus</p>
           <p className="mt-1 flex items-center gap-2"><Gem /> {GEMS_PER_SLEEP_HOUR} per hour of sleep</p>
           <p className="mt-1 flex items-center gap-2"><Gem /> +{GEMS_PER_BEDTIME_MADE} for every bedtime made</p>
+          <p className="mt-1 flex items-center gap-2">
+            <Coin /> +{GOAL_COINS} <Gem /> +{GOAL_GEMS} per daily goal reached
+          </p>
+          <p className="mt-4 mb-1 text-xs tracking-widest text-zinc-400 uppercase">Today&apos;s goals</p>
+          <Progress label="Steps" value={wallet.today.steps ?? 0} goal={STEP_GOAL} />
+          <Progress label="Active kcal" value={wallet.today.calories ?? 0} goal={CALORIE_GOAL} />
           <p className="mt-3 text-xs text-zinc-500">Click a plot to build. Drag to turn, scroll to zoom.</p>
           <p className="mt-4 mb-2 text-xs tracking-widest text-zinc-400 uppercase">Weather</p>
           <div className="flex flex-wrap gap-1.5">
@@ -212,8 +222,9 @@ function Progress({ label, value, goal }: { label: string; value: number; goal: 
     <div className="mt-2">
       <div className="flex justify-between text-xs text-zinc-400">
         <span>{label}</span>
-        <span className="tabular-nums">
-          {Math.min(value, goal)} / {goal}
+        <span className={`tabular-nums ${value >= goal ? "text-accent-300" : ""}`}>
+          {value >= goal ? "Reached · " : ""}
+          {Math.min(value, goal).toLocaleString("nl-NL")} / {goal.toLocaleString("nl-NL")}
         </span>
       </div>
       <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-zinc-800">

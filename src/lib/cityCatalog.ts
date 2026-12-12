@@ -8,12 +8,18 @@ export const START_COINS = 30;
 export const COINS_PER_FOCUS_MINUTE = 1;
 export const GEMS_PER_SLEEP_HOUR = 1;
 export const GEMS_PER_BEDTIME_MADE = 3;
+/** Daily goals from the band: each one reached pays out once per day. */
+export const STEP_GOAL = 10_000;
+export const CALORIE_GOAL = 600;
+export const GOAL_COINS = 25;
+export const GOAL_GEMS = 2;
 
 export type Kind = "road" | "house" | "shop" | "office" | "park";
 export type Tile = { k: Kind; l: number } | null;
 
 export type CityState = {
-  v: 1;
+  /** Bumping this starts everyone over with a fresh city. */
+  v: 2;
   era: number;
   grid: Tile[][];
   spentCoins: number;
@@ -85,17 +91,10 @@ export function eraInfo(era: number) {
   return ERAS[Math.min(ERAS.length, Math.max(1, era)) - 1];
 }
 
-/** A small village to start with, so the world is alive from the first visit. */
+/** An empty island: everything on it is built with what you earn from now on. */
 export function starterCity(): CityState {
   const grid: Tile[][] = Array.from({ length: GRID }, () => Array.from({ length: GRID }, () => null));
-  for (let i = 2; i <= 9; i++) grid[6][i] = { k: "road", l: 1 };
-  for (let i = 3; i <= 8; i++) grid[i][5] = { k: "road", l: 1 };
-  grid[5][4] = { k: "house", l: 1 };
-  grid[7][4] = { k: "house", l: 1 };
-  grid[5][6] = { k: "house", l: 1 };
-  grid[7][6] = { k: "park", l: 1 };
-  grid[5][7] = { k: "shop", l: 1 };
-  return { v: 1, era: 1, grid, spentCoins: 0, spentGems: 0, createdAt: new Date().toISOString() };
+  return { v: 2, era: 1, grid, spentCoins: 0, spentGems: 0, createdAt: new Date().toISOString() };
 }
 
 export type CityAction =
@@ -104,7 +103,17 @@ export type CityAction =
   | { action: "demolish"; x: number; y: number }
   | { action: "era" };
 
-export type Wallet = { coins: number; gems: number; focusMinutes: number; sleepHours: number; bedtimesMade: number };
+export type Wallet = {
+  coins: number;
+  gems: number;
+  focusMinutes: number;
+  sleepHours: number;
+  bedtimesMade: number;
+  stepGoals: number;
+  calorieGoals: number;
+  /** Today's numbers from the band, for the goal bars. */
+  today: { steps: number | null; calories: number | null };
+};
 
 /** Checks an action against the rules. Returns the new state, or the reason it isn't allowed. */
 export function applyAction(state: CityState, wallet: Wallet, a: CityAction): { state: CityState } | { error: string } {
