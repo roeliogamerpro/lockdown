@@ -76,8 +76,8 @@ export function Chat({ token, sessionId, className = "" }: { token?: string; ses
   // No API key on the server: use Claude through your own subscription on claude.ai instead.
   if (!enabled) {
     return (
-      <div className={`flex min-h-0 flex-col items-start justify-center gap-3 ${className}`}>
-        <p className="text-sm text-zinc-400">
+      <div className={`flex min-h-0 flex-col items-center justify-center gap-4 text-center ${className}`}>
+        <p className="max-w-xs text-sm text-zinc-400">
           Use Claude with your own account. claude.ai is always allowed during a session, also in PC mode.
         </p>
         <a href="https://claude.ai/new" target="_blank" rel="noreferrer" className="btn-primary">
