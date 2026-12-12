@@ -1,6 +1,6 @@
 "use client";
 
-import { phaseAt } from "@/lib/pomodoro";
+import { phaseAt, toPauses } from "@/lib/pomodoro";
 import type { LiveSession } from "./useLive";
 
 export function formatClock(ms: number) {
@@ -14,7 +14,7 @@ export function formatClock(ms: number) {
 
 /** The phase right now, worked out in the browser so the countdown switches to the break on the second. */
 export function currentPhase(session: LiveSession, now: number) {
-  return phaseAt(new Date(session.startedAt).getTime(), new Date(session.endsAt).getTime(), session.pomodoro, now);
+  return phaseAt(new Date(session.startedAt).getTime(), new Date(session.endsAt).getTime(), session.pomodoro, now, toPauses(session.pauses));
 }
 
 /** Ring that empties during the current focus block or break, with the time left in the middle. */
@@ -26,7 +26,9 @@ export function Timer({ session, now, size = 260 }: { session: LiveSession; now:
   const r = (size - stroke) / 2;
   const c = 2 * Math.PI * r;
   const label = isBreak
-    ? "Message break"
+    ? phase.bought
+      ? "Bought break"
+      : "Message break"
     : session.pomodoro
       ? `Focus · round ${phase.round}/${phase.rounds}`
       : session.mode === "pc"

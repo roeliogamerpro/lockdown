@@ -11,7 +11,8 @@ export type LiveSession = {
   endsAt: string;
   plannedMinutes: number;
   pomodoro: { workMinutes: number; breakMinutes: number; rounds: number } | null;
-  phase: { kind: "work" | "break"; round: number; rounds: number; endsAt: string };
+  pauses: { at: string; minutes: number }[];
+  phase: { kind: "work" | "break"; round: number; rounds: number; endsAt: string; bought?: boolean };
 };
 
 export type LiveBedtime = {

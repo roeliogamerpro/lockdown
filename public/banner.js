@@ -116,15 +116,25 @@
     var start = Date.parse(session.startedAt);
     var end = Date.parse(session.endsAt);
     var plan = session.pomodoro;
-    if (!plan || plan.rounds <= 1 || plan.breakMinutes <= 0) return { kind: "work", round: 1, rounds: 1, endsAt: end };
+    // Breaks bought with gems: a pause, after which the plan carries on (same rules as src/lib/pomodoro.ts).
+    var pauses = (session.pauses || []).map(function (p) { return [Date.parse(p.at), p.minutes * 60000]; }).sort(function (a, b) { return a[0] - b[0]; });
+    var shift = 0;
+    for (var i = 0; i < pauses.length; i++) {
+      if (now < pauses[i][0]) break;
+      if (now < pauses[i][0] + pauses[i][1]) return { kind: "break", round: 1, rounds: plan ? plan.rounds : 1, endsAt: pauses[i][0] + pauses[i][1], bought: true };
+      shift += pauses[i][1];
+    }
+    now -= shift;
+    end -= shift;
+    if (!plan || plan.rounds <= 1 || plan.breakMinutes <= 0) return { kind: "work", round: 1, rounds: 1, endsAt: end + shift };
     var work = plan.workMinutes * 60000;
     var cycle = work + plan.breakMinutes * 60000;
     var index = Math.min(plan.rounds - 1, Math.floor(Math.max(0, now - start) / cycle));
     var cycleStart = start + index * cycle;
     var inBreak = index < plan.rounds - 1 && now >= cycleStart + work;
     return inBreak
-      ? { kind: "break", round: index + 1, rounds: plan.rounds, endsAt: cycleStart + cycle }
-      : { kind: "work", round: index + 1, rounds: plan.rounds, endsAt: Math.min(end, cycleStart + work) };
+      ? { kind: "break", round: index + 1, rounds: plan.rounds, endsAt: cycleStart + cycle + shift }
+      : { kind: "work", round: index + 1, rounds: plan.rounds, endsAt: Math.min(end, cycleStart + work) + shift };
   }
 
   // ─── What is going on right now, as one comparable snapshot ──────────────────────────────────────────────────

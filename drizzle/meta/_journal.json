@@ -22,6 +22,13 @@
       "when": 1797028044104,
       "tag": "0002_pomodoro",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797102880266,
+      "tag": "0003_bought_breaks",
+      "breakpoints": true
     }
   ]
 }

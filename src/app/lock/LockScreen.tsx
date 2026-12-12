@@ -2,6 +2,7 @@
 
 import { clock } from "@/components/BedtimeCard";
 import { Chat } from "@/components/Chat";
+import { BuyBreak } from "@/components/BuyBreak";
 import { HoldButton } from "@/components/HoldButton";
 import { formatClock, Timer } from "@/components/Timer";
 import { CityScene, useCity } from "@/components/city/CityScene";
@@ -132,6 +133,7 @@ export function LockScreen({
               {session.task && <p className="max-w-md text-2xl leading-snug text-zinc-50">{session.task}</p>}
               <p className="text-sm text-zinc-400">Your PC unlocks when the time is up.</p>
               <HoldButton onDone={giveUp} ms={5000}>Hold 5 seconds to give up</HoldButton>
+              <BuyBreak token={token} className="w-full" />
             </div>
           </div>
         ) : (

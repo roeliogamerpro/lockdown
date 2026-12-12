@@ -13,6 +13,11 @@ export const STEP_GOAL = 10_000;
 export const CALORIE_GOAL = 600;
 export const GOAL_COINS = 25;
 export const GOAL_GEMS = 2;
+/** A break bought during focus. */
+export const BREAK_GEMS = 2;
+export const BREAK_MINUTES = 5;
+/** Bump when prices change: what's built is then charged again at the new prices (the difference comes back). */
+export const PRICE_VERSION = 2;
 
 export type Kind = "road" | "house" | "shop" | "office" | "park";
 export type Tile = { k: Kind; l: number } | null;
@@ -24,43 +29,47 @@ export type CityState = {
   grid: Tile[][];
   spentCoins: number;
   spentGems: number;
+  /** Gems spent on breaks (part of spentGems). */
+  breakGems?: number;
+  /** The prices `spentCoins` was worked out with. */
+  pv?: number;
   createdAt: string;
 };
 
 export const ERAS = [
   { era: 1, name: "Village", gems: 0, population: 0 },
-  { era: 2, name: "Town", gems: 5, population: 6 },
-  { era: 3, name: "City", gems: 15, population: 24 },
-  { era: 4, name: "Metropolis", gems: 35, population: 60 },
-  { era: 5, name: "Neon Tokyo", gems: 70, population: 140 },
+  { era: 2, name: "Town", gems: 3, population: 6 },
+  { era: 3, name: "City", gems: 8, population: 20 },
+  { era: 4, name: "Metropolis", gems: 16, population: 50 },
+  { era: 5, name: "Neon Tokyo", gems: 30, population: 110 },
 ] as const;
 
 export const KINDS: Record<Kind, { name: string; cost: number; maxLevel: number; levels: string[]; about: string }> = {
-  road: { name: "Road", cost: 2, maxLevel: 1, levels: ["Road"], about: "Cars drive on connected roads" },
+  road: { name: "Road", cost: 1, maxLevel: 1, levels: ["Road"], about: "Cars drive on connected roads" },
   house: {
     name: "Homes",
-    cost: 10,
+    cost: 5,
     maxLevel: 5,
     levels: ["Cottage", "Townhouse", "Apartments", "Residential tower", "Neon tower"],
     about: "People live here: population unlocks new eras",
   },
   shop: {
     name: "Shop",
-    cost: 20,
+    cost: 8,
     maxLevel: 5,
     levels: ["Market stall", "Corner shop", "Department store", "Mall", "Neon arcade"],
     about: "Awnings, shop windows and later billboards",
   },
   office: {
     name: "Office",
-    cost: 30,
+    cost: 10,
     maxLevel: 5,
     levels: ["Workshop", "Office", "Business center", "Skyscraper", "Megacorp HQ"],
     about: "Grows into the tallest towers of the skyline",
   },
   park: {
     name: "Park",
-    cost: 15,
+    cost: 6,
     maxLevel: 5,
     levels: ["Garden", "Fountain park", "Plaza", "Sky garden", "Neon garden"],
     about: "Trees, fountains and lights",
@@ -69,7 +78,7 @@ export const KINDS: Record<Kind, { name: string; cost: number; maxLevel: number;
 
 /** Coins to go from `level` to `level + 1`. */
 export function upgradeCost(kind: Kind, level: number) {
-  return Math.round(KINDS[kind].cost * Math.pow(2.4, level));
+  return Math.round(KINDS[kind].cost * Math.pow(1.7, level));
 }
 
 /** Coins put into a tile in total; half comes back when it is demolished. */
@@ -94,7 +103,16 @@ export function eraInfo(era: number) {
 /** An empty island: everything on it is built with what you earn from now on. */
 export function starterCity(): CityState {
   const grid: Tile[][] = Array.from({ length: GRID }, () => Array.from({ length: GRID }, () => null));
-  return { v: 2, era: 1, grid, spentCoins: 0, spentGems: 0, createdAt: new Date().toISOString() };
+  return { v: 2, era: 1, grid, spentCoins: 0, spentGems: 0, breakGems: 0, pv: PRICE_VERSION, createdAt: new Date().toISOString() };
+}
+
+/** What is built and reached, at today's prices: used when prices change. */
+export function reprice(state: CityState): CityState {
+  let coins = 0;
+  for (const row of state.grid) for (const tile of row) if (tile) coins += tileValue(tile);
+  let gems = 0;
+  for (let e = 2; e <= state.era; e++) gems += eraInfo(e).gems;
+  return { ...state, spentCoins: coins, spentGems: gems + (state.breakGems ?? 0), pv: PRICE_VERSION };
 }
 
 export type CityAction =

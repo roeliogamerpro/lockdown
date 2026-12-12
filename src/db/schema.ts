@@ -37,6 +37,8 @@ export const focusSessions = pgTable("focus_sessions", {
   rounds: integer("rounds"),
   /** Why a session was given up: on purpose, or the phone app was left (Forest-style). */
   endReason: text("end_reason").$type<EndReason>(),
+  /** Breaks bought with gems: a pause of `minutes` from `at`; the session (and its Pomodoro plan) moves on by that much. */
+  pauses: jsonb("pauses").$type<{ at: string; minutes: number }[]>().notNull().default([]),
 });
 
 export type EndReason = "gave_up" | "left_app";

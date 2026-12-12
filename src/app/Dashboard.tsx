@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { BedtimeCard, BedtimeResult } from "@/components/BedtimeCard";
 import { Chat } from "@/components/Chat";
+import { BuyBreak } from "@/components/BuyBreak";
 import { HoldButton } from "@/components/HoldButton";
 import { Timer } from "@/components/Timer";
 import { useLive, useNow, type LiveState } from "@/components/useLive";
@@ -86,6 +87,7 @@ export function Dashboard({ initialState, initialHistory }: { initialState: Live
                 <p className="text-center text-sm text-zinc-400">Allowed: {session.allowedSites.join(", ")}</p>
               )}
               <HoldButton onDone={giveUp}>Hold to give up</HoldButton>
+              {session.phase.kind === "work" && <BuyBreak className="w-full max-w-xs" />}
             </div>
           ) : (
             <StartForm />

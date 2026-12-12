@@ -5,6 +5,9 @@ import { focusSessions, healthDays, settings } from "@/db/schema";
 import { nightSummaries } from "./bedtime";
 import {
   applyAction,
+  BREAK_GEMS,
+  PRICE_VERSION,
+  reprice,
   CALORIE_GOAL,
   COINS_PER_FOCUS_MINUTE,
   GEMS_PER_BEDTIME_MADE,
@@ -22,7 +25,14 @@ import { localDay } from "./time";
 
 async function loadState(): Promise<CityState> {
   const [row] = await db.select().from(settings).where(eq(settings.key, "city"));
-  if (row?.value && (row.value as CityState).v === 2) return row.value as CityState;
+  if (row?.value && (row.value as CityState).v === 2) {
+    const state = row.value as CityState;
+    if ((state.pv ?? 1) >= PRICE_VERSION) return state;
+    // Prices changed: charge what's built at the new prices, so the difference comes back.
+    const repriced = reprice(state);
+    await saveState(repriced);
+    return repriced;
+  }
   // No city yet, or one from an older version: start over with an empty island.
   const fresh = starterCity();
   await saveState(fresh);
@@ -82,4 +92,12 @@ export async function cityAction(action: CityAction) {
   if ("error" in result) return result;
   await saveState(result.state);
   return { city: await getCity() };
+}
+
+/** Pays for a bought break. Returns why it can't, or null when paid. */
+export async function spendBreakGems(): Promise<string | null> {
+  const { state, wallet } = await getCity();
+  if (wallet.gems < BREAK_GEMS) return `A break costs ${BREAK_GEMS} gems; you have ${wallet.gems}`;
+  await saveState({ ...state, spentGems: state.spentGems + BREAK_GEMS, breakGems: (state.breakGems ?? 0) + BREAK_GEMS });
+  return null;
 }

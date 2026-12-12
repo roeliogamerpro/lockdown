@@ -81,12 +81,20 @@ def parse_time(text: str) -> float:
 
 
 def phase_at(session: dict, now: float) -> str:
-    """ "work" or "break" at `now` (seconds). Same rules as src/lib/pomodoro.ts: no break after the last round."""
+    """ "work" or "break" at `now` (seconds). Same rules as src/lib/pomodoro.ts: no break after the last round,
+    and a break bought with gems is a pause after which the plan carries on."""
+    shift = 0.0
+    for start, length in sorted(session.get("pauses", [])):
+        if now < start:
+            break
+        if now < start + length:
+            return "break"
+        shift += length
     plan = session.get("pomodoro")
     if not plan or plan["rounds"] <= 1 or plan["breakMinutes"] <= 0:
         return "work"
     work, brk = plan["workMinutes"] * 60, plan["breakMinutes"] * 60
-    elapsed = max(0.0, now - session["started_at"])
+    elapsed = max(0.0, now - shift - session["started_at"])
     index = min(plan["rounds"] - 1, int(elapsed // (work + brk)))
     in_break = index < plan["rounds"] - 1 and elapsed - index * (work + brk) >= work
     return "break" if in_break else "work"
@@ -451,6 +459,7 @@ class Agent:
                     "started_at": parse_time(session["startedAt"]),
                     "ends_at": parse_time(session["endsAt"]),
                     "pomodoro": session.get("pomodoro"),
+                    "pauses": [(parse_time(p["at"]), p["minutes"] * 60) for p in session.get("pauses") or []],
                 }
                 if session
                 else None

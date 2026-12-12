@@ -226,6 +226,7 @@ private fun MainScreen(resumes: Int) {
                 current,
                 now,
                 onClaude = { if (!openClaudeApp(context)) claudeInApp = true },
+                onBuyBreak = { call("/api/session/break", "POST") },
             ) {
                 call("/api/session", "DELETE")
             }
@@ -288,12 +289,13 @@ private fun Panel(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun SessionPanel(state: LiveState, now: Long, onClaude: () -> Unit, onGiveUp: () -> Unit) {
+private fun SessionPanel(state: LiveState, now: Long, onClaude: () -> Unit, onBuyBreak: () -> Unit, onGiveUp: () -> Unit) {
     val session = state.session ?: return
     val phase = phaseAt(session, now)
     Panel {
         Text(
             when {
+                phase.isBreak && phase.bought -> "GEKOCHTE PAUZE"
                 phase.isBreak -> "BERICHTENPAUZE"
                 phase.rounds > 1 -> "FOCUS · RONDE ${phase.round}/${phase.rounds}"
                 else -> "FOCUS"
@@ -312,6 +314,9 @@ private fun SessionPanel(state: LiveState, now: Long, onClaude: () -> Unit, onGi
             modifier = Modifier.fillMaxWidth().height(50.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Bg),
         ) { Text("Open Claude", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
+        if (!phase.isBreak) {
+            OutlinedButton(onClick = onBuyBreak, modifier = Modifier.fillMaxWidth()) { Text("5 min pauze kopen · 2 edelstenen") }
+        }
         if (session.pomodoro != null) Text("Sessie klaar over ${clock(session.endsAt - now)}", color = Muted, fontSize = 13.sp)
         HoldButton("Houd 3 s ingedrukt om op te geven", 3_000, onGiveUp)
     }

@@ -12,6 +12,8 @@ data class Session(
     val startedAt: Long,
     val endsAt: Long,
     val pomodoro: Pomodoro?,
+    /** Breaks bought with gems: (start, length) in ms. */
+    val pauses: List<Pair<Long, Long>> = emptyList(),
 )
 
 data class Bedtime(val phase: String, val targetAt: Long?, val unlockAt: Long?, val status: String?)
@@ -19,7 +21,7 @@ data class Bedtime(val phase: String, val targetAt: Long?, val unlockAt: Long?, 
 /** What the server sends on /api/stream (the parts the phone needs). */
 data class LiveState(val session: Session?, val bedtime: Bedtime, val serverTime: Long)
 
-data class Phase(val kind: String, val round: Int, val rounds: Int, val startsAt: Long, val endsAt: Long) {
+data class Phase(val kind: String, val round: Int, val rounds: Int, val startsAt: Long, val endsAt: Long, val bought: Boolean = false) {
     val isBreak get() = kind == "break"
 }
 
@@ -38,6 +40,12 @@ fun parseState(json: String): LiveState {
             startedAt = time(it.getString("startedAt"))!!,
             endsAt = time(it.getString("endsAt"))!!,
             pomodoro = p?.let { pp -> Pomodoro(pp.getInt("workMinutes"), pp.getInt("breakMinutes"), pp.getInt("rounds")) },
+            pauses = it.optJSONArray("pauses")?.let { arr ->
+                (0 until arr.length()).map { i ->
+                    val pause = arr.getJSONObject(i)
+                    time(pause.getString("at"))!! to pause.getInt("minutes") * 60_000L
+                }
+            } ?: emptyList(),
         )
     }
     val b = o.getJSONObject("bedtime")
@@ -52,6 +60,18 @@ fun parseState(json: String): LiveState {
 
 /** Same rules as the server (src/lib/pomodoro.ts): no break after the last round. */
 fun phaseAt(session: Session, now: Long): Phase {
+    // A break bought with gems is a pause: the plan carries on afterwards, that much later.
+    var shift = 0L
+    for ((start, length) in session.pauses.sortedBy { it.first }) {
+        if (now < start) break
+        if (now < start + length) return Phase("break", 1, session.pomodoro?.rounds ?: 1, start, start + length, bought = true)
+        shift += length
+    }
+    val p = planPhase(session.copy(endsAt = session.endsAt - shift), now - shift)
+    return p.copy(startsAt = p.startsAt + shift, endsAt = p.endsAt + shift)
+}
+
+private fun planPhase(session: Session, now: Long): Phase {
     val plan = session.pomodoro
     if (plan == null || plan.rounds <= 1 || plan.breakMinutes <= 0) {
         return Phase("work", 1, 1, session.startedAt, session.endsAt)

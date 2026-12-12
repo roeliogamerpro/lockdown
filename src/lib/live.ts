@@ -4,7 +4,9 @@ import { and, desc, eq, lte } from "drizzle-orm";
 import { db } from "@/db";
 import { focusSessions, type EndReason, type Mode } from "@/db/schema";
 import { currentBedtime, type BedtimeLive } from "./bedtime";
-import { phaseAt, totalMinutes, type Phase, type PomodoroPlan } from "./pomodoro";
+import { spendBreakGems } from "./city";
+import { BREAK_GEMS, BREAK_MINUTES } from "./cityCatalog";
+import { phaseAt, toPauses, totalMinutes, type Phase, type PomodoroPlan } from "./pomodoro";
 
 /**
  * What every device needs to know: is there a session, which mode, until when, which sites.
@@ -21,8 +23,10 @@ export type LiveState = {
     endsAt: string;
     plannedMinutes: number;
     pomodoro: PomodoroPlan | null;
+    /** Breaks bought with gems. `endsAt` already includes them. */
+    pauses: { at: string; minutes: number }[];
     /** Focus or message break right now (with Pomodoro), so devices know what to lock. */
-    phase: { kind: Phase["kind"]; round: number; rounds: number; endsAt: string };
+    phase: { kind: Phase["kind"]; round: number; rounds: number; endsAt: string; bought?: boolean };
   };
   /** Bedtime: "warning" in the minutes before it, "locked" from the bedtime until the unlock moment. */
   bedtime: BedtimeLive;
@@ -65,7 +69,7 @@ export async function getState(): Promise<LiveState> {
       running.workMinutes && running.breakMinutes !== null && running.rounds
         ? { workMinutes: running.workMinutes, breakMinutes: running.breakMinutes, rounds: running.rounds }
         : null;
-    const phase = phaseAt(running.startedAt.getTime(), running.endsAt.getTime(), pomodoro, Date.now());
+    const phase = phaseAt(running.startedAt.getTime(), running.endsAt.getTime(), pomodoro, Date.now(), toPauses(running.pauses));
     session = {
       id: running.id,
       mode: running.mode,
@@ -75,7 +79,8 @@ export async function getState(): Promise<LiveState> {
       endsAt: running.endsAt.toISOString(),
       plannedMinutes: running.plannedMinutes,
       pomodoro,
-      phase: { kind: phase.kind, round: phase.round, rounds: phase.rounds, endsAt: new Date(phase.endsAt).toISOString() },
+      pauses: running.pauses ?? [],
+      phase: { kind: phase.kind, round: phase.round, rounds: phase.rounds, endsAt: new Date(phase.endsAt).toISOString(), bought: phase.bought },
     };
   }
   return {
@@ -164,6 +169,31 @@ export async function startSession(input: { mode: Mode; minutes: number; task: s
     rounds: plan?.rounds ?? null,
   });
   return { state: await broadcast() };
+}
+
+/**
+ * A 5-minute break bought with gems, during focus: everything unlocks for 5 minutes and the session (with its
+ * Pomodoro plan) continues 5 minutes later.
+ */
+export async function buyBreak() {
+  await finishExpired();
+  const state = await getState();
+  const s = state.session;
+  if (!s) return { error: "No session running" as const };
+  if (s.phase.kind === "break") return { error: "You're already on a break" as const };
+  if (state.bedtime.phase === "locked") return { error: "Not during bedtime" as const };
+  const unpaid = await spendBreakGems();
+  if (unpaid) return { error: unpaid };
+  const [row] = await db.select().from(focusSessions).where(eq(focusSessions.id, s.id));
+  const now = new Date();
+  await db
+    .update(focusSessions)
+    .set({
+      pauses: [...(row.pauses ?? []), { at: now.toISOString(), minutes: BREAK_MINUTES }],
+      endsAt: new Date(row.endsAt.getTime() + BREAK_MINUTES * 60_000),
+    })
+    .where(eq(focusSessions.id, s.id));
+  return { state: await broadcast(), gems: BREAK_GEMS };
 }
 
 /** Stopping early counts as giving up, just like a dead tree in Forest. `left_app`: the phone app was left. */
