@@ -333,15 +333,18 @@ class LockWindows:
         for i, screen in enumerate(screens):
             common = dict(frameless=True, on_top=True, easy_drag=False, background_color="#000000")
             url = base + ("&claude=window" if i == 0 and claude else "" if i == 0 else "&screen=extra")
-            # Every monitor gets a full-screen lock window that can't take the focus: clicking it never brings it
-            # in front of the Claude window, and there is no gap to click through to the desktop.
-            protect(webview.create_window("Lockdown", url, screen=screen, fullscreen=True,
-                                          focus=bool(i == 0 and not claude), **common))
             if i == 0 and claude and screen:
-                # claude.ai on top of the right part of the main monitor (it can't be shown inside another page).
+                # Main monitor with claude.ai: the lock window covers only the left part (plus a little overlap so
+                # there is no gap), claude.ai the rest. They don't overlap, so clicking the lock window can never
+                # push it over the Claude window.
                 left = int(screen.width * 0.55)
+                overlap = 24
+                protect(webview.create_window("Lockdown", url, x=screen.x, y=screen.y, width=left + overlap,
+                                              height=screen.height, focus=False, **common))
                 protect(webview.create_window("Claude", "https://claude.ai/new", x=screen.x + left, y=screen.y,
                                               width=screen.width - left, height=screen.height, focus=True, **common))
+            else:
+                protect(webview.create_window("Lockdown", url, screen=screen, fullscreen=True, focus=(i == 0), **common))
         log.info("Lock windows shown on %d screen(s)%s", len(screens), " with claude.ai" if claude else "")
 
     def hide(self) -> None:

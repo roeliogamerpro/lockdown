@@ -110,13 +110,17 @@ export function LockScreen({
     await fetch(`/api/session?token=${encodeURIComponent(token)}`, { method: "DELETE", headers: authHeaders(token) });
   }
 
-  // What stays visible: the left 55 % when claude.ai sits in its own window on the right, else left of the chat.
-  const visible = claudeWindow ? 0.55 : 0.6;
+  // With claude.ai in its own window this page is only the left part of the screen, so all of it is visible
+  // (minus the strip the Claude window overlaps). Without it, the chat takes the right 40 %.
+  const visible = claudeWindow ? 0.97 : 0.6;
   return (
     <main className="relative h-screen overflow-hidden bg-black">
       {world({ x0: 0.03, x1: visible - 0.03, y0: 0.04, y1: 0.7 })}
       {/* The timer as a bar along the bottom of the visible part, so the city gets the rest. */}
-      <section className="absolute bottom-8 left-0 flex justify-center px-8 select-none" style={{ width: `${visible * 100}%` }}>
+      <section
+        className="absolute bottom-8 left-0 flex justify-center px-8 select-none"
+        style={{ width: claudeWindow ? "calc(100% - 24px)" : `${visible * 100}%` }}
+      >
         {session ? (
           <div className="glass flex max-w-full items-center gap-8 rounded-3xl px-8 py-6">
             <Timer session={session} now={now} size={190} />

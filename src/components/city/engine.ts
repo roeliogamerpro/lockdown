@@ -31,8 +31,10 @@ type Options = {
   onSelect?: (x: number, y: number) => void;
 };
 
-/** Camera angle above the horizon: steep, like a GTA2-style city. */
+/** Camera angle above the horizon to start with: steep, like a GTA2-style city. Drag up/down to change it. */
 const ELEVATION = THREE.MathUtils.degToRad(57);
+const MIN_ELEVATION = THREE.MathUtils.degToRad(18);
+const MAX_ELEVATION = THREE.MathUtils.degToRad(88);
 const SHORE = 0.9;
 
 type TileRecord = {
@@ -46,14 +48,20 @@ type TileRecord = {
   facades: NightGlow[];
 };
 
+type Dir = [number, number];
+
+/**
+ * Something that follows the roads tile by tile. Inside a tile it drives a smooth curve from the edge it came
+ * in on to the edge it leaves by, so there is no jump at corners and it stays in its lane.
+ */
 type Walker = {
   group: THREE.Group;
-  from: [number, number];
-  to: [number, number];
+  tile: [number, number];
+  din: Dir;
+  dout: Dir;
   t: number;
   speed: number;
-  heading: number;
-  /** Sideways from the middle of the road: ±0.17 for cars (keep right), ±0.42 for people on the sidewalk. */
+  /** Sideways from the middle of the road, to the right of travel: 0.17 for cars, ±0.42 for people. */
   lane: number;
 };
 
@@ -107,13 +115,14 @@ export class CityEngine {
   private flash = 0;
   private nextFlash = 5;
   private azimuth = Math.PI / 4;
+  private elevation = ELEVATION;
   private zoom = 1;
   private raf = 0;
   private clock = new THREE.Timer();
   private lastFrame = 0;
   private shadowTimer = 0;
   private resizeObserver: ResizeObserver;
-  private dragging: { x: number; azimuth: number; moved: boolean } | null = null;
+  private dragging: { x: number; y: number; azimuth: number; elevation: number; moved: boolean } | null = null;
   private disposed = false;
 
   constructor(
@@ -232,22 +241,25 @@ export class CityEngine {
       // Drift slowly over the streets in a long loop.
       this.target.set(Math.sin(elapsed * 0.023) * 3.2, 0, Math.sin(elapsed * 0.017 + 1.3) * 3.2);
     }
-    const h = Math.cos(ELEVATION) * d;
-    this.camera.position.set(this.target.x + Math.cos(this.azimuth) * h, Math.sin(ELEVATION) * d, this.target.z + Math.sin(this.azimuth) * h);
+    const h = Math.cos(this.elevation) * d;
+    this.camera.position.set(this.target.x + Math.cos(this.azimuth) * h, Math.sin(this.elevation) * d, this.target.z + Math.sin(this.azimuth) * h);
     this.camera.lookAt(this.target);
   }
 
   private attachControls() {
     const el = this.renderer.domElement;
     el.addEventListener("pointerdown", (e) => {
-      this.dragging = { x: e.clientX, azimuth: this.azimuth, moved: false };
+      this.dragging = { x: e.clientX, y: e.clientY, azimuth: this.azimuth, elevation: this.elevation, moved: false };
       el.setPointerCapture(e.pointerId);
     });
     el.addEventListener("pointermove", (e) => {
       if (!this.dragging) return;
       const dx = e.clientX - this.dragging.x;
-      if (Math.abs(dx) > 4) this.dragging.moved = true;
+      const dy = e.clientY - this.dragging.y;
+      if (Math.abs(dx) > 4 || Math.abs(dy) > 4) this.dragging.moved = true;
+      // Left/right turns around the island, up/down tilts between a low view and straight down.
       this.azimuth = this.dragging.azimuth - dx * 0.008;
+      this.elevation = THREE.MathUtils.clamp(this.dragging.elevation + dy * 0.006, MIN_ELEVATION, MAX_ELEVATION);
     });
     el.addEventListener("pointerup", (e) => {
       const wasClick = this.dragging && !this.dragging.moved;
@@ -462,49 +474,91 @@ export class CityEngine {
     if (!connected.length) return;
     const count = Math.min(45, Math.ceil(connected.length * (0.15 + this.era * 0.07)));
     for (let i = 0; i < count; i++) {
-      const start = connected[Math.floor(hash(i, 1, 77) * connected.length)];
-      const options = this.roadNeighbours(...start);
-      const to = options[Math.floor(hash(i, 2, 5) * options.length)];
       const group = this.makeCar(i);
       this.carGroup.add(group);
-      this.cars.push({ group, from: start, to, t: hash(i, 3, 9), speed: 0.3 + hash(i, 4, 1) * 0.3, heading: Math.atan2(-(to[1] - start[1]), to[0] - start[0]), lane: 0.17 });
+      this.cars.push(this.startWalker(group, i, 0.16 + hash(i, 4, 1) * 0.14, 0.17, connected));
     }
     // People on the sidewalks (from the town era on; the village has dirt tracks).
     const walkers = this.era >= 2 ? Math.min(70, Math.ceil(connected.length * (0.25 + this.era * 0.1))) : Math.min(8, connected.length);
     for (let i = 0; i < walkers; i++) {
-      const start = connected[Math.floor(hash(i, 21, 7) * connected.length)];
-      const options = this.roadNeighbours(...start);
-      const to = options[Math.floor(hash(i, 22, 5) * options.length)];
       const group = this.makePerson(i);
       this.carGroup.add(group);
-      const lane = this.era >= 2 ? (hash(i, 23, 1) > 0.5 ? 0.42 : -0.42) : 0.12;
-      this.people.push({ group, from: start, to, t: hash(i, 24, 9), speed: 0.08 + hash(i, 25, 3) * 0.07, heading: 0, lane });
+      const lane = this.era >= 2 ? (hash(i, 23, 1) > 0.5 ? 0.41 : -0.41) : 0.12;
+      this.people.push(this.startWalker(group, i + 500, 0.05 + hash(i, 25, 3) * 0.05, lane, connected));
     }
   }
 
+  private dirsFrom(x: number, y: number): Dir[] {
+    return this.roadNeighbours(x, y).map(([a, b]) => [a - x, b - y] as Dir);
+  }
+
+  /** Picks where to go next from a tile: never straight back unless it's a dead end. */
+  private nextDir(tile: [number, number], din: Dir): Dir {
+    const all = this.dirsFrom(...tile);
+    const ahead = all.filter(([a, b]) => !(a === -din[0] && b === -din[1]));
+    const choices = ahead.length ? ahead : all.length ? all : [[-din[0], -din[1]] as Dir];
+    // Mostly straight on, sometimes a turn.
+    const straight = choices.find(([a, b]) => a === din[0] && b === din[1]);
+    if (straight && Math.random() < 0.55) return straight;
+    return choices[Math.floor(Math.random() * choices.length)];
+  }
+
+  private startWalker(group: THREE.Group, seed: number, speed: number, lane: number, roads: [number, number][]): Walker {
+    const tile = roads[Math.floor(hash(seed, 1, 77) * roads.length)];
+    const dirs = this.dirsFrom(...tile);
+    const din = dirs[Math.floor(hash(seed, 2, 5) * dirs.length)] ?? ([1, 0] as Dir);
+    const w: Walker = { group, tile, din, dout: din, t: hash(seed, 3, 9), speed, lane };
+    w.dout = this.nextDir(tile, din);
+    return w;
+  }
+
   private move(list: Walker[], dt: number) {
+    const p = new THREE.Vector2();
+    const ahead = new THREE.Vector2();
     for (const w of list) {
       w.t += dt * w.speed;
-      if (w.t >= 1) {
+      while (w.t >= 1) {
         w.t -= 1;
-        const all = this.roadNeighbours(...w.to);
-        const ahead = all.filter(([a, b]) => !(a === w.from[0] && b === w.from[1]));
-        const choices = ahead.length ? ahead : all;
-        if (!choices.length) continue;
-        w.from = w.to;
-        w.to = choices[Math.floor(Math.random() * choices.length)];
+        const next: [number, number] = [w.tile[0] + w.dout[0], w.tile[1] + w.dout[1]];
+        if (this.roads.has(`${next[0]},${next[1]}`)) {
+          w.tile = next;
+          w.din = w.dout;
+        } else w.din = w.dout; // the road was removed under it: turn around here
+        w.dout = this.nextDir(w.tile, w.din);
       }
-      const [fx, fy] = w.from;
-      const [tx, ty] = w.to;
-      const dx = tx - fx;
-      const dy = ty - fy;
-      w.group.position.x = -HALF + fx + 0.5 + dx * w.t - dy * w.lane;
-      w.group.position.z = -HALF + fy + 0.5 + dy * w.t + dx * w.lane;
-      const target = Math.atan2(-dy, dx);
-      const diff = Math.atan2(Math.sin(target - w.heading), Math.cos(target - w.heading));
-      w.heading += diff * Math.min(1, dt * 8);
-      w.group.rotation.y = w.heading;
+      this.pathPoint(w, w.t, p);
+      if (w.t <= 0.98) this.pathPoint(w, w.t + 0.02, ahead);
+      else {
+        // Near the end of the tile: continue the direction from just behind.
+        this.pathPoint(w, w.t - 0.02, ahead);
+        ahead.set(2 * p.x - ahead.x, 2 * p.y - ahead.y);
+      }
+      w.group.position.x = p.x;
+      w.group.position.z = p.y;
+      const vx = ahead.x - p.x;
+      const vz = ahead.y - p.y;
+      if (vx * vx + vz * vz > 1e-8) w.group.rotation.y = Math.atan2(-vz, vx);
     }
+  }
+
+  /** Point on the curve through a tile: from the entry edge (in lane) to the exit edge (in lane). */
+  private pathPoint(w: Walker, t: number, out: THREE.Vector2) {
+    const cx = -HALF + w.tile[0] + 0.5;
+    const cz = -HALF + w.tile[1] + 0.5;
+    const [ix, iz] = w.din;
+    const [ox, oz] = w.dout;
+    // To the right of travel: (-dz, dx) with x east and z south.
+    const ex = cx - ix * 0.5 - iz * w.lane;
+    const ez = cz - iz * 0.5 + ix * w.lane;
+    const xx = cx + ox * 0.5 - oz * w.lane;
+    const xz = cz + oz * 0.5 + ox * w.lane;
+    const kx = cx - iz * w.lane - oz * w.lane;
+    const kz = cz + ix * w.lane + ox * w.lane;
+    const straight = ix === ox && iz === oz;
+    const ctrlX = straight ? (ex + xx) / 2 : kx;
+    const ctrlZ = straight ? (ez + xz) / 2 : kz;
+    const u = 1 - t;
+    out.set(u * u * ex + 2 * u * t * ctrlX + t * t * xx, u * u * ez + 2 * u * t * ctrlZ + t * t * xz);
   }
 
   private makePerson(i: number) {
@@ -608,7 +662,7 @@ export class CityEngine {
         if (o instanceof THREE.Mesh && !(o.material instanceof THREE.MeshBasicMaterial)) o.castShadow = true;
       });
       this.scene.add(boat);
-      this.boats.push({ group: boat, radius: HALF + SHORE + 1.4 + i * 1.1, speed: (i % 2 ? -1 : 1) * (0.05 + i * 0.012), angle: i * 1.7 });
+      this.boats.push({ group: boat, radius: HALF + SHORE + 2.0 + i * 0.55, speed: (i % 2 ? -1 : 1) * (0.05 + i * 0.012), angle: i * 1.7 });
     }
   }
 
@@ -706,10 +760,17 @@ export class CityEngine {
     this.move(this.cars, dt);
     this.move(this.people, dt);
     for (const b of this.boats) {
-      b.angle += dt * b.speed;
-      b.group.position.set(Math.cos(b.angle) * b.radius, -0.08 + Math.sin(elapsed * 1.3 + b.radius) * 0.01, Math.sin(b.angle) * b.radius);
-      b.group.rotation.y = -b.angle - Math.PI / 2 * Math.sign(b.speed);
-      b.group.rotation.z = Math.sin(elapsed * 1.1 + b.radius) * 0.04;
+      // A rounded square around the island, so the boats stay clear of its corners.
+      b.angle += (dt * b.speed) / b.radius * 6;
+      const at = (a: number) => {
+        const c = Math.cos(a);
+        const s2 = Math.sin(a);
+        return [Math.sign(c) * Math.abs(c) ** 0.5 * b.radius, Math.sign(s2) * Math.abs(s2) ** 0.5 * b.radius] as const;
+      };
+      const [x, z] = at(b.angle);
+      const [nx, nz] = at(b.angle + 0.01 * Math.sign(b.speed));
+      b.group.position.set(x, -0.08 + Math.sin(elapsed * 1.3 + b.radius) * 0.01, z);
+      b.group.rotation.set(0, Math.atan2(-(nz - z), nx - x), Math.sin(elapsed * 1.1 + b.radius) * 0.04);
     }
     for (const tile of this.tiles.values()) {
       for (const l of tile.live) {
