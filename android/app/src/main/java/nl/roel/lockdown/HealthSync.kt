@@ -7,6 +7,7 @@ import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
 import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
+import androidx.health.connect.client.records.metadata.DataOrigin
 import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
@@ -57,6 +58,10 @@ object HealthSync {
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
         val days = JSONArray()
+        val band = bandOrigin(client, granted, today.minusDays(3).atStartOfDay(zone).toInstant())
+        // Only the band's own numbers for calories and sleep: the phone and other apps also write to Health
+        // Connect, and adding those up counted sleep two or three times.
+        val fromBand = band?.let { setOf(DataOrigin(it)) } ?: emptySet()
         var summary = ""
         for (i in 0..2) {
             val day = today.minusDays(i.toLong())
@@ -72,11 +77,11 @@ object HealthSync {
 
             var kcal: Double? = null
             if (HealthPermission.getReadPermission(TotalCaloriesBurnedRecord::class) in granted) {
-                val result = client.aggregate(AggregateRequest(setOf(TotalCaloriesBurnedRecord.ENERGY_TOTAL), range))
+                val result = client.aggregate(AggregateRequest(setOf(TotalCaloriesBurnedRecord.ENERGY_TOTAL), range, fromBand))
                 kcal = result[TotalCaloriesBurnedRecord.ENERGY_TOTAL]?.inKilocalories
             }
             if (kcal == null && HealthPermission.getReadPermission(ActiveCaloriesBurnedRecord::class) in granted) {
-                val result = client.aggregate(AggregateRequest(setOf(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL), range))
+                val result = client.aggregate(AggregateRequest(setOf(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL), range, fromBand))
                 kcal = result[ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL]?.inKilocalories
             }
             kcal?.let { o.put("calories", it.toInt()) }
@@ -84,10 +89,10 @@ object HealthSync {
             if (HealthPermission.getReadPermission(SleepSessionRecord::class) in granted) {
                 // Sleep sessions that ended on this day: the night before it.
                 val sessions = client.readRecords(
-                    ReadRecordsRequest(SleepSessionRecord::class, TimeRangeFilter.between(start.minus(Duration.ofHours(16)), end)),
+                    ReadRecordsRequest(SleepSessionRecord::class, TimeRangeFilter.between(start.minus(Duration.ofHours(16)), end), fromBand),
                 ).records.filter { !it.endTime.isBefore(start) && it.endTime.isBefore(end) }
                 if (sessions.isNotEmpty()) {
-                    o.put("sleepMinutes", sessions.sumOf { Duration.between(it.startTime, it.endTime).toMinutes() }.toInt())
+                    o.put("sleepMinutes", mergedMinutes(sessions.map { it.startTime to it.endTime }))
                     o.put("sleepStart", sessions.minOf { it.startTime }.toString())
                     o.put("sleepEnd", sessions.maxOf { it.endTime }.toString())
                 }
@@ -102,10 +107,52 @@ object HealthSync {
             }
         }
         val error = Api.send(context, "/api/health", "POST", JSONObject().put("days", days))
+        summary += "\nBron: " + (band ?: "alle apps (geen band gevonden)")
         val text = if (error == null) summary else "Versturen mislukt: $error"
         if (error == null) Prefs.setLastHealth(context, summary)
         return text
     }
+}
+
+/** Minutes covered by these time spans, overlapping parts counted once. */
+private fun mergedMinutes(spans: List<Pair<java.time.Instant, java.time.Instant>>): Int {
+    var total = 0L
+    var currentStart: java.time.Instant? = null
+    var currentEnd: java.time.Instant? = null
+    for ((start, end) in spans.sortedBy { it.first }) {
+        if (currentEnd == null || start.isAfter(currentEnd)) {
+            if (currentStart != null && currentEnd != null) total += Duration.between(currentStart, currentEnd).toMinutes()
+            currentStart = start
+            currentEnd = end
+        } else if (end.isAfter(currentEnd)) {
+            currentEnd = end
+        }
+    }
+    if (currentStart != null && currentEnd != null) total += Duration.between(currentStart, currentEnd).toMinutes()
+    return total.toInt()
+}
+
+/**
+ * The app the band writes through (Mi Fitness is com.xiaomi.wearable): found among the apps that wrote sleep or
+ * calories lately. Null when there is none, then everything is used.
+ */
+private suspend fun bandOrigin(
+    client: HealthConnectClient,
+    granted: Set<String>,
+    since: java.time.Instant,
+): String? {
+    val origins = mutableSetOf<String>()
+    val range = TimeRangeFilter.after(since)
+    if (HealthPermission.getReadPermission(SleepSessionRecord::class) in granted) {
+        client.readRecords(ReadRecordsRequest(SleepSessionRecord::class, range)).records
+            .forEach { origins += it.metadata.dataOrigin.packageName }
+    }
+    if (HealthPermission.getReadPermission(TotalCaloriesBurnedRecord::class) in granted) {
+        client.readRecords(ReadRecordsRequest(TotalCaloriesBurnedRecord::class, range, pageSize = 200)).records
+            .forEach { origins += it.metadata.dataOrigin.packageName }
+    }
+    return origins.firstOrNull { it == "com.xiaomi.wearable" }
+        ?: origins.firstOrNull { "xiaomi" in it || "mi.health" in it || "wearable" in it || "huami" in it || "zepp" in it }
 }
 
 class HealthWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
