@@ -315,7 +315,7 @@ private fun SessionPanel(state: LiveState, now: Long, onClaude: () -> Unit, onBu
             colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Bg),
         ) { Text("Open Claude", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
         if (!phase.isBreak) {
-            OutlinedButton(onClick = onBuyBreak, modifier = Modifier.fillMaxWidth()) { Text("5 min pauze kopen · 2 edelstenen") }
+            OutlinedButton(onClick = onBuyBreak, modifier = Modifier.fillMaxWidth()) { Text("5 min pauze kopen · 3 edelstenen") }
         }
         if (session.pomodoro != null) Text("Sessie klaar over ${clock(session.endsAt - now)}", color = Muted, fontSize = 13.sp)
         HoldButton("Houd 3 s ingedrukt om op te geven", 3_000, onGiveUp)

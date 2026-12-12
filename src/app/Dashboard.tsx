@@ -21,7 +21,7 @@ function hoursMinutes(minutes: number | null) {
 
 /** "Goal reached" or how much is left, for the step and calorie tiles. */
 function goalText(value: number | null, goal: number, unit: string) {
-  if ((value ?? 0) >= goal) return "Goal reached · +25 coins, +2 gems";
+  if ((value ?? 0) >= goal) return "Goal reached · +25 coins, +1 gem";
   return `${number(goal - (value ?? 0))} ${unit} to the goal of ${number(goal)}`;
 }
 

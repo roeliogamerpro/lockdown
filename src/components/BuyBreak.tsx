@@ -36,7 +36,7 @@ export function BuyBreak({ token, className = "" }: { token?: string; className?
         {BREAK_MINUTES}-minute break · {BREAK_GEMS} gems
       </button>
       <p className="text-xs text-zinc-500">
-        {error ?? (gems === null ? "" : short ? `You have ${gems} gems: sleep and reach your goals to earn more` : `You have ${gems} gems`)}
+        {error ?? (gems === null ? "" : short ? `You have ${gems} gems: go to bed on time and reach your goals to earn more` : `You have ${gems} gems`)}
       </p>
     </div>
   );

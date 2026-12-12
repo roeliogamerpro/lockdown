@@ -157,8 +157,9 @@ After a change to `src/db/schema.ts`: `npm run db:generate`.
 
 ## City
 
-Your own little world at `/city`. Coins come from focus (1 per finished minute), gems from sleep (1 per hour slept,
-+3 for every bedtime made). Build roads, homes, shops, offices and parks on a 12×12 island, upgrade them, and grow
+Your own little world at `/city`. Coins come from focus (1 per finished minute) and daily goals (25 for
+10,000 steps, 25 for 600 active kcal). Gems are rare: 2 for every bedtime made and 1 per daily goal reached. They pay
+for new eras (5/15/35/70) and 5-minute breaks during focus (3). Build roads, homes, shops, offices and parks on a 12×12 island, upgrade them, and grow
 from a village into a town, a city, a metropolis and finally Neon Tokyo. The city also runs behind the lock screen
 (view only), drifting slowly over the streets.
 

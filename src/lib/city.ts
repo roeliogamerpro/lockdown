@@ -11,7 +11,6 @@ import {
   CALORIE_GOAL,
   COINS_PER_FOCUS_MINUTE,
   GEMS_PER_BEDTIME_MADE,
-  GEMS_PER_SLEEP_HOUR,
   GOAL_COINS,
   GOAL_GEMS,
   starterCity,
@@ -48,8 +47,8 @@ async function saveState(state: CityState) {
 
 /**
  * Everything earned since the city was founded, worked out from the history each time so nothing is counted
- * twice: a coin per minute of finished focus, a gem per hour slept, three per bedtime made, and for every day
- * the step or calorie goal was reached 25 coins and 2 gems.
+ * twice: a coin per minute of finished focus, 2 gems per bedtime made, and for every day the step or calorie
+ * goal was reached 25 coins and 1 gem.
  */
 async function earnings(since: Date) {
   const sinceDay = localDay(since);
@@ -81,7 +80,7 @@ export async function getCity() {
   const wallet: Wallet = {
     ...earned,
     coins: START_COINS + earned.focusMinutes * COINS_PER_FOCUS_MINUTE + goals * GOAL_COINS - state.spentCoins,
-    gems: earned.sleepHours * GEMS_PER_SLEEP_HOUR + earned.bedtimesMade * GEMS_PER_BEDTIME_MADE + goals * GOAL_GEMS - state.spentGems,
+    gems: earned.bedtimesMade * GEMS_PER_BEDTIME_MADE + goals * GOAL_GEMS - state.spentGems,
   };
   return { state, wallet };
 }

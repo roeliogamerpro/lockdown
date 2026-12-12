@@ -10,7 +10,6 @@ import {
   eraInfo,
   ERAS,
   GEMS_PER_BEDTIME_MADE,
-  GEMS_PER_SLEEP_HOUR,
   GOAL_COINS,
   GOAL_GEMS,
   KINDS,
@@ -169,7 +168,6 @@ export function CityBuilder({ initial }: { initial: CityData }) {
         <aside className="glass absolute bottom-4 left-4 max-w-xs rounded-2xl p-4 text-sm text-zinc-300">
           <p className="mb-2 text-xs tracking-widest text-zinc-400 uppercase">How you earn</p>
           <p className="flex items-center gap-2"><Coin /> {COINS_PER_FOCUS_MINUTE} per minute of finished focus</p>
-          <p className="mt-1 flex items-center gap-2"><Gem /> {GEMS_PER_SLEEP_HOUR} per hour of sleep</p>
           <p className="mt-1 flex items-center gap-2"><Gem /> +{GEMS_PER_BEDTIME_MADE} for every bedtime made</p>
           <p className="mt-1 flex items-center gap-2">
             <Coin /> +{GOAL_COINS} <Gem /> +{GOAL_GEMS} per daily goal reached

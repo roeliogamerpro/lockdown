@@ -6,18 +6,18 @@
 export const GRID = 12;
 export const START_COINS = 30;
 export const COINS_PER_FOCUS_MINUTE = 1;
-export const GEMS_PER_SLEEP_HOUR = 1;
-export const GEMS_PER_BEDTIME_MADE = 3;
+/** Gems are rare: only for going to bed on time and reaching your daily goals. */
+export const GEMS_PER_BEDTIME_MADE = 2;
 /** Daily goals from the band: each one reached pays out once per day. */
 export const STEP_GOAL = 10_000;
 export const CALORIE_GOAL = 600;
 export const GOAL_COINS = 25;
-export const GOAL_GEMS = 2;
+export const GOAL_GEMS = 1;
 /** A break bought during focus. */
-export const BREAK_GEMS = 2;
+export const BREAK_GEMS = 3;
 export const BREAK_MINUTES = 5;
 /** Bump when prices change: what's built is then charged again at the new prices (the difference comes back). */
-export const PRICE_VERSION = 2;
+export const PRICE_VERSION = 3;
 
 export type Kind = "road" | "house" | "shop" | "office" | "park";
 export type Tile = { k: Kind; l: number } | null;
@@ -38,10 +38,10 @@ export type CityState = {
 
 export const ERAS = [
   { era: 1, name: "Village", gems: 0, population: 0 },
-  { era: 2, name: "Town", gems: 3, population: 6 },
-  { era: 3, name: "City", gems: 8, population: 20 },
-  { era: 4, name: "Metropolis", gems: 16, population: 50 },
-  { era: 5, name: "Neon Tokyo", gems: 30, population: 110 },
+  { era: 2, name: "Town", gems: 5, population: 6 },
+  { era: 3, name: "City", gems: 15, population: 20 },
+  { era: 4, name: "Metropolis", gems: 35, population: 50 },
+  { era: 5, name: "Neon Tokyo", gems: 70, population: 110 },
 ] as const;
 
 export const KINDS: Record<Kind, { name: string; cost: number; maxLevel: number; levels: string[]; about: string }> = {
