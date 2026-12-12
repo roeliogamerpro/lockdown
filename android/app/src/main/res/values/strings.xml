@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="watcher_description">Lockdown ziet hiermee of er tijdens een focussessie een andere app op je scherm staat, ook als zwevend pop-upvenster. Alleen welke app, niet wat erin staat.</string>
+</resources>

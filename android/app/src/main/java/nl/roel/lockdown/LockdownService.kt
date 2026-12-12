@@ -52,6 +52,8 @@ class LockdownService : Service() {
         @Volatile var offset = 0L
         /** Set by MainActivity: Lockdown is on screen, full screen (not split screen). */
         @Volatile var appVisible = false
+        /** Set by MainActivity: Lockdown has the input focus (lost to a pop-up window, the notification shade, …). */
+        @Volatile var appFocused = false
         /** When the phone has to be back in Lockdown, or null. Shown in the app as a countdown. */
         val deadline = MutableStateFlow<Long?>(null)
 
@@ -71,7 +73,7 @@ class LockdownService : Service() {
         override fun onReceive(context: Context, intent: Intent) {
             // Unlocked during a session: straight back to Lockdown.
             val current = state.value ?: return
-            if (lockReason(current, now()) != null && !appVisible) bringToFront()
+            if (lockReason(current, now()) != null && (!appVisible || WindowWatcher.otherAppVisible)) bringToFront()
         }
     }
 
@@ -164,7 +166,10 @@ class LockdownService : Service() {
             val reason = lockReason(current, now)
             val inCall = audio.mode == AudioManager.MODE_IN_CALL || audio.mode == AudioManager.MODE_IN_COMMUNICATION
             val using = power.isInteractive && !keyguard.isKeyguardLocked
-            if (reason != null && using && !appVisible && !inCall) {
+            WindowWatcher.refresh()
+            // Away: not on screen, another app's window over it (pop-up view), or something else has the focus.
+            val away = !appVisible || !appFocused || WindowWatcher.otherAppVisible
+            if (reason != null && using && away && !inCall) {
                 val since = awaySince ?: now.also {
                     awaySince = it
                     deadline.value = it + GRACE_MS

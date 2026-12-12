@@ -117,6 +117,11 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        LockdownService.appFocused = hasFocus
+    }
+
     override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
         super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
         updateVisible()
@@ -223,7 +228,7 @@ private fun SessionPanel(state: LiveState, now: Long, onGiveUp: () -> Unit) {
         if (session.task.isNotBlank()) Text(session.task, color = Color.White, fontSize = 18.sp)
         Text(
             if (phase.isBreak) "Je mag de app nu uit: berichten zijn toegestaan."
-            else "Blijf in deze app. Scherm uit mag, een andere app of split screen niet.",
+            else "Blijf in deze app. Scherm uit mag; een andere app, split screen of een pop-upvenster niet.",
             color = Muted,
         )
         if (session.pomodoro != null) Text("Sessie klaar over ${clock(session.endsAt - now)}", color = Muted, fontSize = 13.sp)
@@ -338,6 +343,14 @@ private fun PermissionsPanel(resumes: Int) {
         if (Build.VERSION.SDK_INT >= 34 && !context.getSystemService(NotificationManager::class.java).canUseFullScreenIntent()) {
             add("Meldingen op volledig scherm" to {
                 context.startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:${context.packageName}")))
+            })
+        }
+        if (WindowWatcher.instance == null) {
+            add("Toegankelijkheid: zwevende pop-upvensters herkennen" to {
+                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            })
+            add("Lukt toegankelijkheid niet? App-info → ⋮ → Beperkte instellingen toestaan" to {
+                context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
             })
         }
         if (HealthSync.available(context) && !healthGranted.containsAll(HealthSync.PERMISSIONS)) {
