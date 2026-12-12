@@ -75,14 +75,17 @@ object HealthSync {
                 result[StepsRecord.COUNT_TOTAL]?.let { o.put("steps", it) }
             }
 
+            // Calories as the band shows them: what you burned by moving (Mi Fitness shows active calories).
+            // Health Connect's "total" adds an estimate of your resting burn, which made it ~1,900 a day.
             var kcal: Double? = null
-            if (HealthPermission.getReadPermission(TotalCaloriesBurnedRecord::class) in granted) {
-                val result = client.aggregate(AggregateRequest(setOf(TotalCaloriesBurnedRecord.ENERGY_TOTAL), range, fromBand))
-                kcal = result[TotalCaloriesBurnedRecord.ENERGY_TOTAL]?.inKilocalories
-            }
-            if (kcal == null && HealthPermission.getReadPermission(ActiveCaloriesBurnedRecord::class) in granted) {
+            if (HealthPermission.getReadPermission(ActiveCaloriesBurnedRecord::class) in granted) {
                 val result = client.aggregate(AggregateRequest(setOf(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL), range, fromBand))
                 kcal = result[ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL]?.inKilocalories
+            }
+            if (kcal == null && band != null && HealthPermission.getReadPermission(TotalCaloriesBurnedRecord::class) in granted) {
+                // No active calories: the band's own records added up, without Health Connect's resting estimate.
+                val records = client.readRecords(ReadRecordsRequest(TotalCaloriesBurnedRecord::class, range, fromBand, pageSize = 1000)).records
+                if (records.isNotEmpty()) kcal = records.sumOf { it.energy.inKilocalories }
             }
             kcal?.let { o.put("calories", it.toInt()) }
 
