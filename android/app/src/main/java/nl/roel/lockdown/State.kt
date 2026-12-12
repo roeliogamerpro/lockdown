@@ -1,0 +1,83 @@
+package nl.roel.lockdown
+
+import org.json.JSONObject
+import java.time.Instant
+
+data class Pomodoro(val workMinutes: Int, val breakMinutes: Int, val rounds: Int)
+
+data class Session(
+    val id: String,
+    val mode: String,
+    val task: String,
+    val startedAt: Long,
+    val endsAt: Long,
+    val pomodoro: Pomodoro?,
+)
+
+data class Bedtime(val phase: String, val targetAt: Long?, val unlockAt: Long?, val status: String?)
+
+/** What the server sends on /api/stream (the parts the phone needs). */
+data class LiveState(val session: Session?, val bedtime: Bedtime, val serverTime: Long)
+
+data class Phase(val kind: String, val round: Int, val rounds: Int, val startsAt: Long, val endsAt: Long) {
+    val isBreak get() = kind == "break"
+}
+
+private fun time(value: Any?): Long? =
+    (value as? String)?.takeIf { it.isNotBlank() && it != "null" }?.let { Instant.parse(it).toEpochMilli() }
+
+fun parseState(json: String): LiveState {
+    val o = JSONObject(json)
+    val s = o.optJSONObject("session")
+    val session = s?.let {
+        val p = it.optJSONObject("pomodoro")
+        Session(
+            id = it.getString("id"),
+            mode = it.getString("mode"),
+            task = it.optString("task", ""),
+            startedAt = time(it.getString("startedAt"))!!,
+            endsAt = time(it.getString("endsAt"))!!,
+            pomodoro = p?.let { pp -> Pomodoro(pp.getInt("workMinutes"), pp.getInt("breakMinutes"), pp.getInt("rounds")) },
+        )
+    }
+    val b = o.getJSONObject("bedtime")
+    val bedtime = Bedtime(
+        phase = b.optString("phase", "off"),
+        targetAt = time(b.opt("targetAt")),
+        unlockAt = time(b.opt("unlockAt")),
+        status = if (b.isNull("status")) null else b.optString("status"),
+    )
+    return LiveState(session, bedtime, time(o.getString("serverTime"))!!)
+}
+
+/** Same rules as the server (src/lib/pomodoro.ts): no break after the last round. */
+fun phaseAt(session: Session, now: Long): Phase {
+    val plan = session.pomodoro
+    if (plan == null || plan.rounds <= 1 || plan.breakMinutes <= 0) {
+        return Phase("work", 1, 1, session.startedAt, session.endsAt)
+    }
+    val work = plan.workMinutes * 60_000L
+    val cycle = work + plan.breakMinutes * 60_000L
+    val index = minOf(plan.rounds - 1, (maxOf(0L, now - session.startedAt) / cycle).toInt())
+    val cycleStart = session.startedAt + index * cycle
+    val inBreak = index < plan.rounds - 1 && now >= cycleStart + work
+    return if (inBreak) Phase("break", index + 1, plan.rounds, cycleStart + work, cycleStart + cycle)
+    else Phase("work", index + 1, plan.rounds, cycleStart, minOf(session.endsAt, cycleStart + work))
+}
+
+/** Why the phone has to stay in Lockdown right now: "focus", "bedtime" or null. */
+fun lockReason(state: LiveState, now: Long): String? {
+    val b = state.bedtime
+    if (b.phase == "locked" && b.status == "scheduled" && (b.unlockAt == null || now < b.unlockAt)) return "bedtime"
+    val s = state.session ?: return null
+    if (now >= s.endsAt) return null
+    return if (phaseAt(s, now).isBreak) null else "focus"
+}
+
+fun clock(ms: Long): String {
+    val total = maxOf(0L, (ms + 999) / 1000)
+    val h = total / 3600
+    val m = (total % 3600) / 60
+    val s = total % 60
+    return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
+}

@@ -1,0 +1,385 @@
+package nl.roel.lockdown
+
+import android.Manifest
+import android.app.NotificationManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.health.connect.client.HealthConnectClient
+import androidx.health.connect.client.PermissionController
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+
+private val Accent = Color(0xFFF43F5E)
+private val Amber = Color(0xFFFBBF24)
+private val Card = Color(0xFF18181B)
+private val Muted = Color(0xFFA1A1AA)
+
+class MainActivity : ComponentActivity() {
+    private var started = false
+    /** Bumped on every resume, so permission states are read again after returning from Settings. */
+    private val resumes = mutableIntStateOf(0)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        LockdownService.start(this)
+        if (Prefs.token(this) != null) HealthSync.schedule(this)
+        setContent {
+            MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = Color(0xFF09090B), surface = Card)) {
+                Box(Modifier.fillMaxSize().background(Color(0xFF09090B)).safeDrawingPadding()) {
+                    var configured by remember { mutableStateOf(Prefs.token(this@MainActivity) != null) }
+                    if (!configured) SetupScreen { configured = true; LockdownService.start(this@MainActivity); HealthSync.schedule(this@MainActivity) }
+                    else MainScreen(resumes.intValue)
+                }
+            }
+        }
+    }
+
+    // Lockdown counts as "in front" only when it is started and not in split screen.
+    private fun updateVisible() {
+        LockdownService.appVisible = started && !isInMultiWindowMode && !isInPictureInPictureMode
+    }
+
+    override fun onStart() {
+        super.onStart()
+        started = true
+        updateVisible()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resumes.intValue++
+        updateVisible()
+    }
+
+    override fun onStop() {
+        started = false
+        updateVisible()
+        super.onStop()
+    }
+
+    override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
+        super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
+        updateVisible()
+    }
+}
+
+@Composable
+private fun SetupScreen(onSaved: () -> Unit) {
+    val context = LocalContext.current
+    var server by remember { mutableStateOf(Prefs.server(context)) }
+    var token by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text("Lockdown", fontSize = 32.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+        Text("Maak op de website onder Devices een apparaat van het type Phone en plak de token hier.", color = Muted)
+        OutlinedTextField(server, { server = it }, label = { Text("Server") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(token, { token = it }, label = { Text("Token") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        Button(
+            onClick = { Prefs.save(context, server, token); onSaved() },
+            enabled = token.isNotBlank(),
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Opslaan") }
+    }
+}
+
+@Composable
+private fun MainScreen(resumes: Int) {
+    val context = LocalContext.current
+    val state by LockdownService.state.collectAsState()
+    val connected by LockdownService.connected.collectAsState()
+    val deadline by LockdownService.deadline.collectAsState()
+    var now by remember { mutableLongStateOf(LockdownService.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            now = LockdownService.now()
+            delay(250)
+        }
+    }
+    val scope = rememberCoroutineScope()
+    var message by remember { mutableStateOf<String?>(null) }
+    fun call(path: String, method: String, body: JSONObject? = null) {
+        scope.launch {
+            message = withContext(Dispatchers.IO) { Api.send(context, path, method, body) }
+        }
+    }
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Lockdown", fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+            Box(Modifier.size(9.dp).clip(CircleShape).background(if (connected) Color(0xFF34D399) else Color(0xFF52525B)))
+        }
+
+        deadline?.let {
+            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Accent).padding(16.dp)) {
+                Text("Blijf in Lockdown: nog ${clock(it - now)}", color = Color.White, fontWeight = FontWeight.SemiBold)
+            }
+        }
+
+        val current = state
+        val reason = current?.let { lockReason(it, now) }
+        when {
+            current == null -> Panel { Text(if (connected) "Laden…" else "Verbinden met Lockdown…", color = Muted) }
+            current.bedtime.phase == "locked" && current.bedtime.status == "scheduled" -> BedtimePanel(current, now) {
+                call("/api/bedtime", "POST", JSONObject().put("action", "unlock"))
+            }
+            current.session != null && now < current.session.endsAt -> SessionPanel(current, now) {
+                call("/api/session", "DELETE")
+            }
+            else -> StartPanel(current) { body -> call("/api/session", "POST", body) }
+        }
+        message?.let { Text(it, color = Accent) }
+
+        if (reason == null) {
+            HealthPanel()
+            PermissionsPanel(resumes)
+        }
+    }
+}
+
+@Composable
+private fun Panel(content: @Composable () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Card).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) { content() }
+}
+
+@Composable
+private fun SessionPanel(state: LiveState, now: Long, onGiveUp: () -> Unit) {
+    val session = state.session ?: return
+    val phase = phaseAt(session, now)
+    Panel {
+        Text(
+            when {
+                phase.isBreak -> "BERICHTENPAUZE"
+                phase.rounds > 1 -> "FOCUS · RONDE ${phase.round}/${phase.rounds}"
+                else -> "FOCUS"
+            },
+            color = if (phase.isBreak) Amber else Muted, fontSize = 13.sp, letterSpacing = 2.sp,
+        )
+        Text(clock(phase.endsAt - now), fontSize = 72.sp, fontFamily = FontFamily.Monospace, color = Color.White)
+        if (session.task.isNotBlank()) Text(session.task, color = Color.White, fontSize = 18.sp)
+        Text(
+            if (phase.isBreak) "Je mag de app nu uit: berichten zijn toegestaan."
+            else "Blijf in deze app. Scherm uit mag, een andere app of split screen niet.",
+            color = Muted,
+        )
+        if (session.pomodoro != null) Text("Sessie klaar over ${clock(session.endsAt - now)}", color = Muted, fontSize = 13.sp)
+        HoldButton("Houd 3 s ingedrukt om op te geven", 3_000, onGiveUp)
+    }
+}
+
+@Composable
+private fun BedtimePanel(state: LiveState, now: Long, onUnlock: () -> Unit) {
+    Panel {
+        Text("BEDTIJD", color = Amber, fontSize = 13.sp, letterSpacing = 2.sp)
+        Text("Tijd om te slapen", fontSize = 34.sp, color = Color.White, fontWeight = FontWeight.SemiBold)
+        Text("Je telefoon is vrij om ${hhmm(state.bedtime.unlockAt)}. Scherm uit en wegleggen.", color = Muted)
+        Text(java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(now)), color = Muted, fontFamily = FontFamily.Monospace)
+        HoldButton("Houd 5 s ingedrukt om toch te ontgrendelen (telt als gemist)", 5_000, onUnlock)
+    }
+}
+
+@Composable
+private fun StartPanel(state: LiveState, onStart: (JSONObject) -> Unit) {
+    var mode by remember { mutableStateOf("desk") }
+    var rounds by remember { mutableIntStateOf(2) }
+    var sites by remember { mutableStateOf("") }
+    Panel {
+        Text("Nieuwe sessie", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(mode == "desk", { mode = "desk" }, label = { Text("Aan mijn bureau") })
+            FilterChip(mode == "pc", { mode = "pc" }, label = { Text("Op mijn pc") })
+        }
+        if (mode == "pc") {
+            OutlinedTextField(sites, { sites = it }, label = { Text("Sites (bv. wiskundeacademie.nl)") }, modifier = Modifier.fillMaxWidth())
+        }
+        Text("Rondes van 30 min focus + 5 min berichtenpauze", color = Muted, fontSize = 13.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(1, 2, 3, 4).forEach { n -> FilterChip(rounds == n, { rounds = n }, label = { Text("${n}×") }) }
+        }
+        Button(
+            onClick = {
+                onStart(
+                    JSONObject()
+                        .put("mode", mode)
+                        .put("minutes", 30)
+                        .put("allowedSites", if (mode == "pc") sites else "")
+                        .put("pomodoro", JSONObject().put("workMinutes", 30).put("breakMinutes", 5).put("rounds", rounds)),
+                )
+            },
+            enabled = mode == "desk" || sites.isNotBlank(),
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Accent),
+        ) { Text("Lock down", fontSize = 17.sp) }
+        val b = state.bedtime
+        if (b.targetAt != null && b.status == "scheduled") {
+            Text(
+                if (b.phase == "warning") "Bedtijd om ${hhmm(b.targetAt)}: rond af." else "Bedtijd vanavond: ${hhmm(b.targetAt)}",
+                color = if (b.phase == "warning") Amber else Muted,
+            )
+        }
+    }
+}
+
+@Composable
+private fun HealthPanel() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var text by remember { mutableStateOf(Prefs.lastHealth(context) ?: "Nog niet gesynchroniseerd") }
+    var busy by remember { mutableStateOf(false) }
+    fun sync() {
+        busy = true
+        scope.launch {
+            text = withContext(Dispatchers.IO) {
+                try {
+                    HealthSync.sync(context)
+                } catch (error: Exception) {
+                    "Mislukt: ${error.message}"
+                }
+            }
+            busy = false
+        }
+    }
+    LaunchedEffect(Unit) { if (HealthSync.available(context)) sync() }
+    Panel {
+        Text("Band (Health Connect)", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        Text(text, color = Muted)
+        OutlinedButton(onClick = { sync() }, enabled = !busy) { Text(if (busy) "Bezig…" else "Nu synchroniseren") }
+    }
+}
+
+/** What still has to be allowed for the app to work fully. */
+@Composable
+private fun PermissionsPanel(resumes: Int) {
+    val context = LocalContext.current
+    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    val health = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) {}
+    var healthGranted by remember { mutableStateOf<Set<String>>(emptySet()) }
+    LaunchedEffect(resumes) {
+        if (HealthSync.available(context)) {
+            healthGranted = runCatching { HealthConnectClient.getOrCreate(context).permissionController.getGrantedPermissions() }
+                .getOrDefault(emptySet())
+        }
+    }
+    val power = context.getSystemService(PowerManager::class.java)
+    val items = buildList<Pair<String, () -> Unit>> {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) add("Meldingen" to { notifications.launch(Manifest.permission.POST_NOTIFICATIONS) })
+        if (!Settings.canDrawOverlays(context)) add("Weergeven via andere apps (om vanzelf terug te komen)" to {
+            context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")))
+        })
+        if (!power.isIgnoringBatteryOptimizations(context.packageName)) add("Batterij: onbeperkt (anders sluit Android de verbinding)" to {
+            context.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}")))
+        })
+        if (Build.VERSION.SDK_INT >= 34 && !context.getSystemService(NotificationManager::class.java).canUseFullScreenIntent()) {
+            add("Meldingen op volledig scherm" to {
+                context.startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:${context.packageName}")))
+            })
+        }
+        if (HealthSync.available(context) && !healthGranted.containsAll(HealthSync.PERMISSIONS)) {
+            add("Health Connect: slaap, stappen en calorieën" to { health.launch(HealthSync.PERMISSIONS) })
+        }
+    }
+    if (resumes < 0 || items.isEmpty()) return
+    Panel {
+        Text("Nog toestaan", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        items.forEach { (label, action) ->
+            OutlinedButton(onClick = action, modifier = Modifier.fillMaxWidth()) { Text(label, textAlign = TextAlign.Start) }
+        }
+    }
+}
+
+/** A button you hold down, so giving up is never a misclick. */
+@Composable
+private fun HoldButton(text: String, ms: Long, onDone: () -> Unit) {
+    var progress by remember { mutableFloatStateOf(0f) }
+    val scope = rememberCoroutineScope()
+    Box(
+        Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF27272A))
+            .pointerInput(Unit) {
+                detectTapGestures(onPress = {
+                    val job = scope.launch {
+                        val start = System.currentTimeMillis()
+                        while (true) {
+                            progress = ((System.currentTimeMillis() - start) / ms.toFloat()).coerceAtMost(1f)
+                            if (progress >= 1f) {
+                                onDone()
+                                break
+                            }
+                            delay(16)
+                        }
+                    }
+                    tryAwaitRelease()
+                    job.cancel()
+                    progress = 0f
+                })
+            },
+    ) {
+        Box(Modifier.fillMaxHeight().fillMaxWidth(progress).background(Accent.copy(alpha = 0.45f)))
+        Text(text, Modifier.align(Alignment.Center).padding(horizontal = 12.dp), color = Color.White, textAlign = TextAlign.Center)
+    }
+}
