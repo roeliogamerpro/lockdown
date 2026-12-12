@@ -97,7 +97,7 @@ export function Chat({ token, sessionId, className = "" }: { token?: string; ses
           <div key={i} className={m.role === "user" ? "flex justify-end" : "flex justify-start"}>
             <div
               className={`max-w-[85%] rounded-2xl px-3.5 py-2 text-sm leading-relaxed whitespace-pre-wrap ${
-                m.role === "user" ? "bg-accent-600 text-white" : "bg-zinc-800 text-zinc-100"
+                m.role === "user" ? "border border-accent-500/40 bg-accent-500/15 text-accent-50" : "bg-zinc-800 text-zinc-100"
               }`}
             >
               {m.content || <span className="animate-pulse text-zinc-400">…</span>}
@@ -106,7 +106,7 @@ export function Chat({ token, sessionId, className = "" }: { token?: string; ses
         ))}
         <div ref={bottom} />
       </div>
-      {error && <p className="mt-2 text-sm text-accent-400">{error}</p>}
+      {error && <p className="mt-2 text-sm text-bad-300">{error}</p>}
       <form onSubmit={send} className="mt-3 flex gap-2">
         <textarea
           className="input max-h-40 min-h-[42px] resize-none"

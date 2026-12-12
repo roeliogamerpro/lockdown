@@ -55,13 +55,14 @@ export function Dashboard({ initialState, initialHistory }: { initialState: Live
     <main className="mx-auto max-w-6xl p-4 sm:p-6">
       <header className="mb-6 flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <h1 className="text-xl font-semibold">Lockdown</h1>
+          <h1 className="text-glow text-xl font-semibold tracking-wide text-accent-100">Lockdown</h1>
           <span
-            className={`h-2 w-2 rounded-full ${connected ? "bg-emerald-400" : "bg-zinc-600"}`}
+            className={`h-2 w-2 rounded-full ${connected ? "bg-accent-400 shadow-[0_0_8px_var(--color-accent-400)]" : "bg-zinc-600"}`}
             title={connected ? "Live" : "Reconnecting…"}
           />
         </div>
         <nav className="flex gap-2">
+          <Link href="/city" className="btn-primary">City</Link>
           <Link href="/settings" className="btn-ghost">Bedtime</Link>
           <Link href="/devices" className="btn-ghost">Devices</Link>
           <button onClick={logout} className="btn-ghost">Log out</button>
@@ -125,7 +126,7 @@ export function Dashboard({ initialState, initialHistory }: { initialState: Live
                 </td>
                 <td className="w-full py-2 pr-4">
                   <div className="flex items-center gap-2">
-                    <div className="h-2 rounded-full bg-accent-500" style={{ width: `${(d.focusMinutes / maxFocus) * 100}%`, minWidth: d.focusMinutes ? 4 : 0 }} />
+                    <div className="h-2 rounded-full bg-accent-400 shadow-[0_0_8px_var(--color-accent-400)]" style={{ width: `${(d.focusMinutes / maxFocus) * 100}%`, minWidth: d.focusMinutes ? 4 : 0 }} />
                     <span className="text-xs whitespace-nowrap text-zinc-400">{d.focusMinutes ? hoursMinutes(d.focusMinutes) : ""}</span>
                   </div>
                 </td>
@@ -157,7 +158,7 @@ export function Dashboard({ initialState, initialHistory }: { initialState: Live
                     s.result === "completed"
                       ? "bg-emerald-500/15 text-emerald-300"
                       : s.result === "gave_up"
-                        ? "bg-accent-500/15 text-accent-300"
+                        ? "bg-bad-500/15 text-bad-300"
                         : "bg-zinc-700 text-zinc-200"
                   }`}
                 >

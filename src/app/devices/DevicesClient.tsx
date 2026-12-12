@@ -71,7 +71,7 @@ export function DevicesClient() {
           </select>
         </div>
         <button className="btn-primary">Add</button>
-        {error && <p className="text-sm text-accent-400 sm:col-span-3">{error}</p>}
+        {error && <p className="text-sm text-bad-300 sm:col-span-3">{error}</p>}
       </form>
 
       {created && (

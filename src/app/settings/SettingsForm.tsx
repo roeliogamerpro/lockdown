@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { Switch } from "@/components/Switch";
 import { useState } from "react";
 import type { BedtimeSettings } from "@/lib/bedtime";
 
@@ -46,16 +47,11 @@ export function SettingsForm({ initial }: { initial: BedtimeSettings }) {
             <span className="block font-medium">Bedtime lock</span>
             <span className="text-sm text-zinc-400">Your PC locks at bedtime until the unlock time in the morning.</span>
           </span>
-          <input
-            type="checkbox"
-            className="h-5 w-5 accent-rose-500"
-            checked={config.enabled}
-            onChange={(e) => setConfig({ ...config, enabled: e.target.checked })}
-          />
+          <Switch label="Bedtime lock" checked={config.enabled} onChange={(enabled) => setConfig({ ...config, enabled })} />
         </label>
 
         <div className="card">
-          <div className="mb-2 grid grid-cols-[1fr_auto_auto] gap-3 text-xs text-zinc-500 uppercase">
+          <div className="mb-2 grid grid-cols-[1fr_auto_auto] gap-3 text-xs tracking-wide text-zinc-500 uppercase">
             <span>Night</span>
             <span className="w-32">Bedtime</span>
             <span className="w-32">Unlock</span>
@@ -64,10 +60,10 @@ export function SettingsForm({ initial }: { initial: BedtimeSettings }) {
             const day = config.days[i];
             return (
               <div key={i} className="grid grid-cols-[1fr_auto_auto] items-center gap-3 border-t border-zinc-800 py-2">
-                <label className="flex items-center gap-2 text-sm">
+                <label className="flex items-center gap-2.5 text-sm">
                   <input
                     type="checkbox"
-                    className="accent-rose-500"
+                    className="h-4 w-4 accent-accent-400"
                     checked={Boolean(day)}
                     onChange={(e) => setDay(i, e.target.checked ? lastTimes[i] : null)}
                   />

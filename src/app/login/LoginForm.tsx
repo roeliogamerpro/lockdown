@@ -30,7 +30,7 @@ export function LoginForm() {
         <label className="label" htmlFor="password">Password</label>
         <input id="password" type="password" className="input" value={password} onChange={(e) => setPassword(e.target.value)} autoFocus required />
       </div>
-      {error && <p className="text-sm text-accent-400">{error}</p>}
+      {error && <p className="text-sm text-bad-300">{error}</p>}
       <button className="btn-primary w-full" disabled={busy}>{busy ? "Logging in…" : "Log in"}</button>
     </form>
   );

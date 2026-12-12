@@ -36,7 +36,7 @@ export function Timer({ session, now, size = 260 }: { session: LiveSession; now:
   return (
     <div className="flex flex-col items-center gap-3">
       <div className="relative" style={{ width: size, height: size }}>
-        <svg width={size} height={size} className="-rotate-90">
+        <svg width={size} height={size} className="-rotate-90 overflow-visible">
           <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="currentColor" strokeWidth={stroke} className="text-zinc-800" />
           <circle
             cx={size / 2}
@@ -48,12 +48,14 @@ export function Timer({ session, now, size = 260 }: { session: LiveSession; now:
             strokeLinecap="round"
             strokeDasharray={c}
             strokeDashoffset={c * progress}
-            className={`${isBreak ? "text-amber-400" : "text-accent-500"} transition-[stroke-dashoffset] duration-1000 ease-linear`}
+            className={`${isBreak ? "text-amber-400" : "text-accent-400"} neon-ring transition-[stroke-dashoffset] duration-1000 ease-linear`}
           />
         </svg>
         <div className="absolute inset-0 flex flex-col items-center justify-center">
-          <span className="font-mono text-5xl font-semibold tabular-nums">{formatClock(phase.endsAt - now)}</span>
-          <span className={`mt-2 text-xs tracking-widest uppercase ${isBreak ? "text-amber-300" : "text-zinc-400"}`}>{label}</span>
+          <span className="font-mono leading-none font-semibold tabular-nums" style={{ fontSize: Math.round(size * 0.17) }}>
+            {formatClock(phase.endsAt - now)}
+          </span>
+          <span className={`mt-3 text-xs tracking-widest uppercase ${isBreak ? "text-amber-300" : "text-zinc-400"}`}>{label}</span>
         </div>
       </div>
       {session.pomodoro && (

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { totalMinutes } from "@/lib/pomodoro";
+import { Switch } from "@/components/Switch";
 
 const PRESETS = [25, 45, 60, 90];
 const SITES_KEY = "lockdown.sites";
@@ -81,7 +82,7 @@ export function StartForm() {
             {workMinutes} min focus, then {breakMinutes} min message break
           </span>
         </span>
-        <input type="checkbox" className="h-5 w-5 accent-rose-500" checked={pomodoro} onChange={(e) => setPomodoro(e.target.checked)} />
+        <Switch label="Pomodoro" checked={pomodoro} onChange={setPomodoro} />
       </label>
 
       {pomodoro ? (
@@ -157,7 +158,7 @@ export function StartForm() {
         <input id="task" className="input" placeholder="Wiskunde B, hoofdstuk 7" value={task} onChange={(e) => setTask(e.target.value)} maxLength={200} />
       </div>
 
-      {error && <p className="text-sm text-accent-400">{error}</p>}
+      {error && <p className="text-sm text-bad-300">{error}</p>}
       <button className="btn-primary w-full py-3 text-base" disabled={busy}>
         {busy ? "Locking…" : "Lock down"}
       </button>

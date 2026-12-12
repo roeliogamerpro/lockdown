@@ -42,7 +42,7 @@ export function HoldButton({ onDone, children, ms = 3000 }: { onDone: () => void
       onContextMenu={(e) => e.preventDefault()}
       className="btn-ghost relative overflow-hidden select-none"
     >
-      <span className="absolute inset-y-0 left-0 bg-accent-600/40" style={{ width: `${progress * 100}%` }} />
+      <span className="absolute inset-y-0 left-0 bg-accent-500/30" style={{ width: `${progress * 100}%` }} />
       <span className="relative">{children}</span>
     </button>
   );

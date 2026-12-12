@@ -18,6 +18,7 @@
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "server-only": "^0.0.1",
+    "three": "^0.187.0",
     "zod": "^4.1.11"
   },
   "devDependencies": {
@@ -26,6 +27,7 @@
     "@types/pg": "^8.15.5",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
+    "@types/three": "^0.187.0",
     "drizzle-kit": "^0.31.4",
     "tailwindcss": "^4.1.13",
     "typescript": "^5.9.2"

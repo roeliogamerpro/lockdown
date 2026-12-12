@@ -59,7 +59,7 @@ export function BedtimeCard({ bedtime, now }: { bedtime: LiveBedtime; now: numbe
             {clock(bedtime.targetAt)} <span className="text-sm text-zinc-500">· unlocks {clock(bedtime.unlockAt)}</span>
           </p>
         )}
-        {error && <p className="mt-1 text-sm text-accent-400">{error}</p>}
+        {error && <p className="mt-1 text-sm text-bad-300">{error}</p>}
       </div>
       <div className="flex gap-2">
         {beforeWarning && bedtime.status === "scheduled" && (
@@ -78,8 +78,8 @@ export function BedtimeCard({ bedtime, now }: { bedtime: LiveBedtime; now: numbe
 
 const LABELS: Record<string, { text: string; className: string }> = {
   made: { text: "Made", className: "text-emerald-300" },
-  missed: { text: "Missed", className: "text-accent-300" },
-  unlocked: { text: "Unlocked", className: "text-accent-300" },
+  missed: { text: "Missed", className: "text-bad-300" },
+  unlocked: { text: "Unlocked", className: "text-bad-300" },
   skipped: { text: "Off", className: "text-zinc-500" },
   pending: { text: "Waiting for band", className: "text-zinc-500" },
   no_data: { text: "No data", className: "text-zinc-500" },

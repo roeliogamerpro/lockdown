@@ -154,3 +154,15 @@ npm run dev
 ```
 
 After a change to `src/db/schema.ts`: `npm run db:generate`.
+
+## City
+
+Your own little world at `/city`. Coins come from focus (1 per finished minute), gems from sleep (1 per hour slept,
++3 for every bedtime made). Build roads, homes, shops, offices and parks on a 12×12 island, upgrade them, and grow
+from a village into a town, a city, a metropolis and finally Neon Tokyo. The city also runs behind the lock screen
+(view only), drifting slowly over the streets.
+
+- Day and night follow the real sun over the Netherlands; the weather is random (dry, rain, storms, winter snow)
+  and changes every hour and a half. In the city page you can fix the weather to preview it.
+- `?at=2026-12-12T22:00%2B01:00` in the address moves the city's clock, to try out night or dusk.
+- Rules and prices: `src/lib/cityCatalog.ts`; the 3D scene: `src/components/city/`.
