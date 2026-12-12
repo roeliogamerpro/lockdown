@@ -26,12 +26,13 @@ export default async function LockPage({
       </main>
     );
   }
-  // `claude=window`: the agent shows claude.ai in its own window next to this one, so no chat here.
+  // `claude=window`: claude.ai in its own window next to this one; `claude=screen`: on the other monitor. No chat here.
   return (
     <LockScreen
       token={token}
       screen={screen === "extra" || screen === "warning" ? screen : "main"}
       claudeWindow={claude === "window"}
+      claudeScreen={claude === "screen"}
       shutdownAt={Number(shutdown) || null}
     />
   );

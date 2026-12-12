@@ -330,21 +330,29 @@ class LockWindows:
             window.events.closing += lambda: self.allow_close
             self.windows.append(window)
 
-        for i, screen in enumerate(screens):
-            common = dict(frameless=True, on_top=True, easy_drag=False, background_color="#000000")
-            url = base + ("&claude=window" if i == 0 and claude else "" if i == 0 else "&screen=extra")
-            if i == 0 and claude and screen:
-                # Main monitor with claude.ai: the lock window covers only the left part (plus a little overlap so
-                # there is no gap), claude.ai the rest. They don't overlap, so clicking the lock window can never
-                # push it over the Claude window.
-                left = int(screen.width * 0.55)
-                overlap = 24
-                protect(webview.create_window("Lockdown", url, x=screen.x, y=screen.y, width=left + overlap,
-                                              height=screen.height, focus=False, **common))
-                protect(webview.create_window("Claude", "https://claude.ai/new", x=screen.x + left, y=screen.y,
-                                              width=screen.width - left, height=screen.height, focus=True, **common))
-            else:
-                protect(webview.create_window("Lockdown", url, screen=screen, fullscreen=True, focus=(i == 0), **common))
+        common = dict(frameless=True, on_top=True, easy_drag=False, background_color="#000000")
+        if claude and len(screens) >= 2 and screens[1] is not None:
+            # Two or more monitors: the timer fills the main one, claude.ai fills the second.
+            protect(webview.create_window("Lockdown", base + "&claude=screen", screen=screens[0], fullscreen=True, focus=False, **common))
+            s2 = screens[1]
+            protect(webview.create_window("Claude", "https://claude.ai/new", x=s2.x, y=s2.y, width=s2.width, height=s2.height,
+                                          focus=True, **common))
+            for screen in screens[2:]:
+                protect(webview.create_window("Lockdown", base + "&screen=extra", screen=screen, fullscreen=True, focus=False, **common))
+        else:
+            for i, screen in enumerate(screens):
+                url = base + ("&claude=window" if i == 0 and claude else "" if i == 0 else "&screen=extra")
+                if i == 0 and claude and screen:
+                    # One monitor: the lock window covers the left part (plus a little overlap so there is no gap),
+                    # claude.ai the rest. They don't overlap, so clicking the lock can't push it over Claude.
+                    left = int(screen.width * 0.55)
+                    overlap = 24
+                    protect(webview.create_window("Lockdown", url, x=screen.x, y=screen.y, width=left + overlap,
+                                                  height=screen.height, focus=False, **common))
+                    protect(webview.create_window("Claude", "https://claude.ai/new", x=screen.x + left, y=screen.y,
+                                                  width=screen.width - left, height=screen.height, focus=True, **common))
+                else:
+                    protect(webview.create_window("Lockdown", url, screen=screen, fullscreen=True, focus=(i == 0), **common))
         log.info("Lock windows shown on %d screen(s)%s", len(screens), " with claude.ai" if claude else "")
 
     def hide(self) -> None:

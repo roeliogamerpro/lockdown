@@ -18,11 +18,14 @@ export function LockScreen({
   token,
   screen,
   claudeWindow = false,
+  claudeScreen = false,
   shutdownAt = null,
 }: {
   token: string;
   screen: "main" | "extra" | "warning";
   claudeWindow?: boolean;
+  /** claude.ai fills the second monitor: this screen is all timer and city. */
+  claudeScreen?: boolean;
   /** When the agent shuts Windows down at bedtime (ms, server time). */
   shutdownAt?: number | null;
 }) {
@@ -112,14 +115,14 @@ export function LockScreen({
 
   // With claude.ai in its own window this page is only the left part of the screen, so all of it is visible
   // (minus the strip the Claude window overlaps). Without it, the chat takes the right 40 %.
-  const visible = claudeWindow ? 0.97 : 0.6;
+  const visible = claudeScreen ? 1 : claudeWindow ? 0.97 : 0.6;
   return (
     <main className="relative h-screen overflow-hidden bg-black">
       {world({ x0: 0.03, x1: visible - 0.03, y0: 0.04, y1: 0.7 })}
       {/* The timer as a bar along the bottom of the visible part, so the city gets the rest. */}
       <section
         className="absolute bottom-8 left-0 flex justify-center px-8 select-none"
-        style={{ width: claudeWindow ? "calc(100% - 24px)" : `${visible * 100}%` }}
+        style={{ width: claudeScreen ? "100%" : claudeWindow ? "calc(100% - 24px)" : `${visible * 100}%` }}
       >
         {session ? (
           <div className="glass flex max-w-full items-center gap-8 rounded-3xl px-8 py-6">
@@ -135,7 +138,7 @@ export function LockScreen({
           <p className="glass rounded-2xl px-6 py-4 text-zinc-300">No session running. This screen closes by itself.</p>
         )}
       </section>
-      {!claudeWindow && (
+      {!claudeWindow && !claudeScreen && (
         <section className="card absolute top-8 right-8 bottom-8 flex w-[calc(40%-2rem)] min-w-0 flex-col bg-zinc-950/85">
           <h2 className="mb-3 text-sm font-medium text-zinc-300">Study helper</h2>
           <Chat token={token} sessionId={session?.id ?? null} className="min-h-0 flex-1" />
