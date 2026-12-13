@@ -332,7 +332,9 @@ class LockdownService : Service() {
         val (line, until) = when {
             text != null -> text to null
             current == null -> (if (connected.value) "Verbonden" else "Verbinden…") to null
-            current.bedtime.phase == "locked" && current.bedtime.status == "scheduled" -> "Bedtijd" to current.bedtime.unlockAt
+            phoneBedtimeLocked(current.bedtime, now) -> "Bedtijd" to current.bedtime.unlockAt
+            current.bedtime.phase == "locked" && current.bedtime.status == "scheduled" ->
+                "Slaapmodus · telefoon op slot om ${hhmm(current.bedtime.targetAt)}" to current.bedtime.targetAt
             current.session != null && current.session.pausedAt != null -> "Gepauzeerd · nog steeds in focus" to null
             current.session != null && now < current.session.endsAt -> {
                 val phase = phaseAt(current.session, now)

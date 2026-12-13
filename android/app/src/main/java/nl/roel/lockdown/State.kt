@@ -101,9 +101,16 @@ private fun planPhase(session: Session, now: Long): Phase {
 }
 
 /** Why the phone has to stay in Lockdown right now: "focus", "bedtime" or null. */
+/**
+ * The phone locks at the bedtime itself, not at the start of the sleep sequence (the PC does that 15 minutes before):
+ * until the lights go out you can still use it.
+ */
+fun phoneBedtimeLocked(b: Bedtime, now: Long): Boolean =
+    b.phase == "locked" && b.status == "scheduled" && (b.targetAt == null || now >= b.targetAt) && (b.unlockAt == null || now < b.unlockAt)
+
 fun lockReason(state: LiveState, now: Long): String? {
     val b = state.bedtime
-    if (b.phase == "locked" && b.status == "scheduled" && (b.unlockAt == null || now < b.unlockAt)) return "bedtime"
+    if (phoneBedtimeLocked(b, now)) return "bedtime"
     val s = state.session ?: return null
     // Paused: the end moves on when it resumes, so the lock stays.
     if (s.pausedAt == null && now >= s.endsAt) return null

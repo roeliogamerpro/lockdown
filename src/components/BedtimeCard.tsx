@@ -31,9 +31,9 @@ export function BedtimeCard({ bedtime, now }: { bedtime: LiveBedtime; now: numbe
       className="btn-primary"
       disabled={busy}
       onClick={() => act("now")}
-      title="Starts the 15-minute sleep sequence now: PC locks, lamp dims, PC off after 10 minutes, power off at 15"
+      title="Starts the 15-minute sleep sequence now: PC locks, lamp dims, PC off after 10 minutes, power and phone off at 15"
     >
-      Going to bed now
+      Bedtime
     </button>
   );
 

@@ -236,7 +236,7 @@ private fun MainScreen(resumes: Int) {
                     0 -> {
                         when {
                             current == null -> Panel { Text(if (connected) "Laden…" else "Verbinden met Lockdown…", color = Muted) }
-                            current.bedtime.phase == "locked" && current.bedtime.status == "scheduled" -> BedtimePanel(current, now) {
+                            phoneBedtimeLocked(current.bedtime, now) -> BedtimePanel(current, now) {
                                 call("/api/bedtime", "POST", JSONObject().put("action", "unlock"))
                             }
                             current.session != null && (current.session.pausedAt != null || now < current.session.endsAt) -> SessionPanel(
@@ -285,7 +285,7 @@ private fun MainScreen(resumes: Int) {
 @Composable
 private fun SleepPage(state: LiveState?, now: Long, onSleepNow: () -> Unit, onUnlock: () -> Unit) {
     val b = state?.bedtime
-    if (b != null && b.phase == "locked" && b.status == "scheduled") {
+    if (b != null && phoneBedtimeLocked(b, now)) {
         BedtimePanel(state, now, onUnlock)
         return
     }
@@ -298,7 +298,8 @@ private fun SleepPage(state: LiveState?, now: Long, onSleepNow: () -> Unit, onUn
                 Text("Bedtijd ${hhmm(b.targetAt)}", color = AccentSoft, fontSize = 34.sp, fontWeight = FontWeight.SemiBold)
                 Text(
                     "Slaapmodus vanaf ${hhmm(b.lockAt ?: b.targetAt)}: je pc gaat op slot en de lamp dimt. " +
-                        "5 minuten voor je bedtijd gaat je pc uit, om ${hhmm(b.targetAt)} gaan de stekker en de lamp uit." +
+                        "5 minuten voor je bedtijd gaat je pc uit, om ${hhmm(b.targetAt)} gaan de stekker en de lamp uit " +
+                        "en gaat je telefoon op slot." +
                         (b.unlockAt?.let { " Vrij om ${hhmm(it)}." } ?: ""),
                     color = Muted,
                 )
@@ -308,8 +309,8 @@ private fun SleepPage(state: LiveState?, now: Long, onSleepNow: () -> Unit, onUn
             onClick = onSleepNow,
             modifier = Modifier.fillMaxWidth().height(56.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Bg),
-        ) { Text("Ik ga nu naar bed", fontSize = 17.sp, fontWeight = FontWeight.SemiBold) }
-        Text("Start de slaapreeks van een kwartier nu: slot, lamp dimt, pc uit na 10 minuten, licht en stroom uit na 15.", color = Muted, fontSize = 13.sp)
+        ) { Text("Bedtime", fontSize = 17.sp, fontWeight = FontWeight.SemiBold) }
+        Text("Start de slaapreeks van een kwartier nu: pc op slot en lamp dimt, pc uit na 10 minuten, licht, stroom en telefoon uit na 15.", color = Muted, fontSize = 13.sp)
     }
 }
 
