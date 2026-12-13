@@ -29,6 +29,13 @@
       "when": 1797102880266,
       "tag": "0003_bought_breaks",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797198626432,
+      "tag": "0004_pause",
+      "breakpoints": true
     }
   ]
 }
