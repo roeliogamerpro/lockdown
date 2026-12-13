@@ -68,6 +68,7 @@ class LockdownService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var awaySince: Long? = null
+    private var lastPulledBack = 0L
     private var lastStatusKey = ""
     /** The first state after this service started: the moment to check how the previous run ended. */
     private var firstState = true
@@ -112,7 +113,8 @@ class LockdownService : Service() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         val current = state.value
         val reason = current?.let { lockReason(it, now()) }
-        if (reason != null) {
+        // Only focus can be lost by leaving; at bedtime the app just comes back.
+        if (reason == "focus") {
             val worker = Thread { fail(reason, swiped = true) }
             worker.start()
             worker.join(4_000)
@@ -217,6 +219,21 @@ class LockdownService : Service() {
             // During focus the Claude app is allowed (on its own or next to Lockdown), as long as nothing else shows.
             val inClaude = reason == "focus" && WindowWatcher.claudeVisible && !WindowWatcher.otherAppVisible
             val away = (!appVisible || !appFocused || WindowWatcher.otherAppVisible) && !inClaude
+            if (reason == "bedtime") {
+                // No countdown at bedtime: the night is never lost by leaving the app, Lockdown just comes back.
+                if (using && away && !inCall && now - lastPulledBack > 3_000) {
+                    lastPulledBack = now
+                    bringToFront()
+                }
+                if (awaySince != null) {
+                    awaySince = null
+                    deadline.value = null
+                    Prefs.clearAway(this)
+                    cancelAlert()
+                }
+                updateStatus()
+                continue
+            }
             if (reason != null && using && away && !inCall) {
                 val since = awaySince ?: now.also {
                     awaySince = it
@@ -253,8 +270,7 @@ class LockdownService : Service() {
         val (key, _) = Prefs.away(this) ?: return
         Prefs.clearAway(this)
         val reason = lockReason(current, now()) ?: return
-        val sameLock = if (reason == "focus") current.session?.id == key else key == "bedtime"
-        if (sameLock) fail(reason)
+        if (reason == "focus" && current.session?.id == key) fail(reason)
     }
 
     private fun fail(reason: String, swiped: Boolean = false) {
