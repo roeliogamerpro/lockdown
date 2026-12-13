@@ -117,11 +117,16 @@
     var end = Date.parse(session.endsAt);
     var plan = session.pomodoro;
     // Breaks bought with gems: a pause, after which the plan carries on (same rules as src/lib/pomodoro.ts).
-    var pauses = (session.pauses || []).map(function (p) { return [Date.parse(p.at), p.minutes * 60000]; }).sort(function (a, b) { return a[0] - b[0]; });
+    // Paused: time stands still (the lock stays on). A past hold only moves the plan on.
+    if (session.pausedAt) now = Math.min(now, Date.parse(session.pausedAt));
+    var pauses = (session.pauses || []).map(function (p) { return [Date.parse(p.at), p.minutes * 60000, !!p.hold]; }).sort(function (a, b) { return a[0] - b[0]; });
     var shift = 0;
     for (var i = 0; i < pauses.length; i++) {
       if (now < pauses[i][0]) break;
-      if (now < pauses[i][0] + pauses[i][1]) return { kind: "break", round: 1, rounds: plan ? plan.rounds : 1, endsAt: pauses[i][0] + pauses[i][1], bought: true };
+      if (now < pauses[i][0] + pauses[i][1]) {
+        if (pauses[i][2]) { now = pauses[i][0]; break; }
+        return { kind: "break", round: 1, rounds: plan ? plan.rounds : 1, endsAt: pauses[i][0] + pauses[i][1], bought: true };
+      }
       shift += pauses[i][1];
     }
     now -= shift;
@@ -152,7 +157,7 @@
       session: s,
       phase: phase,
       phaseKey: phase ? phase.kind + phase.round : null,
-      bed: b.phase === "locked" ? "locked" : target && now >= target - 15 * 60000 && now < target ? "warning" : target && now >= target - dimMinutes * 60000 && now < target ? "dimming" : "off",
+      bed: b.phase === "locked" ? "locked" : b.phase === "warning" ? "warning" : "off",
       target: target,
       unlockAt: b.unlockAt,
     };
@@ -170,8 +175,8 @@
       toast(ended ? "Session done" : "Session given up", ended ? "Nice work." : "", ended ? "green" : "");
     }
     if (cur.bed !== prev.bed) {
-      if (cur.bed === "dimming") toast("Bedtime at " + hhmm(new Date(cur.target).toISOString()), "The lights are dimming.", "amber");
-      if (cur.bed === "warning") toast("Bedtime in " + clock(cur.target - now), "Save your work and wrap it up.", "amber", 20);
+      if (cur.bed === "warning") toast("Sleep mode in " + clock(cur.target - 15 * 60000 - now), "Save your work and wrap it up.", "amber", 20);
+      if (cur.bed === "locked" && cur.target && now < cur.target) toast("Sleep mode", "Lights out at " + hhmm(new Date(cur.target).toISOString()) + ". Good night.", "amber", 20);
       if (cur.bed === "locked") toast("Bedtime", "Your PC shuts down. Good night.", "amber", 60);
     }
   }
@@ -187,15 +192,22 @@
     var big = "";
     var sub = "";
     var color = "";
-    if (cur.bed === "locked") {
+    if (cur.bed === "locked" && cur.target && now < cur.target) {
+      // The sleep sequence: lamp dimming, PC shutting down, lights out at the bedtime.
+      label = "Sleep mode";
+      big = clock(cur.target - now);
+      sub = "lights out " + hhmm(new Date(cur.target).toISOString());
+      color = "amber";
+    } else if (cur.bed === "locked") {
       label = "Bedtime";
       big = "Zzz";
       sub = cur.unlockAt ? "until " + hhmm(cur.unlockAt) : "";
       color = "amber";
     } else if (cur.session) {
       var p = cur.phase;
-      label = p.kind === "break" ? "Message break" : cur.session.pomodoro ? "Focus " + p.round + "/" + p.rounds : "Focus";
-      big = clock(p.endsAt - now);
+      var held = cur.session.pausedAt ? Math.min(now, Date.parse(cur.session.pausedAt)) : now;
+      label = cur.session.pausedAt ? "Paused" : p.kind === "break" ? "Message break" : cur.session.pomodoro ? "Focus " + p.round + "/" + p.rounds : "Focus";
+      big = clock(p.endsAt - held);
       color = p.kind === "break" ? "amber" : "red";
       if (cur.bed === "warning" || cur.bed === "dimming") sub = "bedtime in " + clock(cur.target - now);
     } else if (cur.bed === "warning" || cur.bed === "dimming") {

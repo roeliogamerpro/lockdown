@@ -12,7 +12,7 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { GRID, type CityState, type Tile } from "@/lib/cityCatalog";
 import { building, emptyLand, road, TOP, tree, type Live, type TileCtx } from "./buildings";
-import { createRain, createSky, createSmoke, createSnow, createSplashes, createUniforms, createWater, GradeShader, type Uniforms } from "./fx";
+import { createSky, createSmoke, createSplashes, createUniforms, createWater, GradeShader, WeatherShader, type Uniforms } from "./fx";
 import { bake, box, decal, Kit, type NightGlow } from "./kit";
 import { sandTexture, settings as textureSettings, soilTexture, stripesTexture } from "./textures";
 import { cityNow, darkness, sunPosition, type Weather } from "./weather";
@@ -95,6 +95,7 @@ export class CityEngine {
   private composer: EffectComposer;
   private bloom: UnrealBloomPass;
   private grade: ShaderPass;
+  private weatherPass: ShaderPass;
   private u: Uniforms = createUniforms();
   private kit: Kit;
   private sun = new THREE.DirectionalLight(0xffffff, 2.5);
@@ -164,7 +165,8 @@ export class CityEngine {
     // Sky, water and weather.
     const water = createWater(this.u, HALF + SHORE);
     water.position.y = -0.08;
-    this.scene.add(createSky(this.u), water, createRain(this.u), createSnow(this.u), createSplashes(this.u, HALF));
+    // Rain and snow themselves are drawn over the whole screen (the weather pass below); splashes stay on the ground.
+    this.scene.add(createSky(this.u), water, createSplashes(this.u, HALF));
 
     // The island under the grid: layers of soil on the sides.
     const soil = new THREE.MeshStandardMaterial({ map: soilTexture(), roughness: 1 });
@@ -193,6 +195,8 @@ export class CityEngine {
     this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.5, 0.4, 0.8);
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
+    this.weatherPass = new ShaderPass(WeatherShader);
+    this.composer.addPass(this.weatherPass);
     this.grade = new ShaderPass(GradeShader);
     this.composer.addPass(this.grade);
 
@@ -215,7 +219,7 @@ export class CityEngine {
     const aspect = w / h;
     const { x0, x1, y0, y1 } = this.options.frame ?? { x0: 0, x1: 1, y0: 0, y1: 1 };
     // Half the view height so the island fits the frame.
-    const zoom = this.zoom * (this.options.cinematic ? 1.85 : 1);
+    const zoom = this.zoom * (this.options.cinematic ? 1.2 : 1);
     const half = Math.max((GRID * 0.8) / (y1 - y0), (GRID * 0.92) / ((x1 - x0) * aspect)) / zoom;
     const cx = (x0 + x1) / 2;
     const cy = (y0 + y1) / 2;
@@ -228,6 +232,7 @@ export class CityEngine {
     this.u.uRes.value.set(w * pr, h * pr);
     this.u.uScale.value = (h * pr) / (2 * half);
     (this.grade.uniforms.uRes.value as THREE.Vector2).set(w * pr, h * pr);
+    (this.weatherPass.uniforms.uRes.value as THREE.Vector2).set(w * pr, h * pr);
   }
 
   setFrame(frame: Frame) {
@@ -237,10 +242,8 @@ export class CityEngine {
 
   private placeCamera(elapsed = 0) {
     const d = 50;
-    if (this.options.cinematic) {
-      // Drift slowly over the streets in a long loop.
-      this.target.set(Math.sin(elapsed * 0.023) * 3.2, 0, Math.sin(elapsed * 0.017 + 1.3) * 3.2);
-    }
+    // The lock screen circles the island evenly around its centre (see the loop); the target stays in the middle.
+    void elapsed;
     const h = Math.cos(this.elevation) * d;
     this.camera.position.set(this.target.x + Math.cos(this.azimuth) * h, Math.sin(this.elevation) * d, this.target.z + Math.sin(this.azimuth) * h);
     this.camera.lookAt(this.target);
@@ -725,6 +728,10 @@ export class CityEngine {
     gu.uNight.value = n;
     gu.uRain.value = u.uRain.value;
     gu.uEra.value = this.era;
+    const wu = this.weatherPass.uniforms;
+    wu.uRain.value = u.uRain.value;
+    wu.uSnow.value = u.uSnow.value;
+    wu.uNight.value = n;
   }
 
   // ─── Loop ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -741,7 +748,9 @@ export class CityEngine {
     const elapsed = this.clock.getElapsed();
     this.u.uTime.value = elapsed;
     this.grade.uniforms.uTime.value = elapsed;
-    if (this.options.autoRotate && !this.dragging) this.azimuth += dt * (this.options.cinematic ? 0.018 : 0.035);
+    this.weatherPass.uniforms.uTime.value = elapsed;
+    // One slow, even circle around the island: about three minutes per round.
+    if (this.options.autoRotate && !this.dragging) this.azimuth += dt * 0.035;
     this.placeCamera(elapsed);
 
     // Lightning in storms: a (sometimes double) flash every 8–25 s.

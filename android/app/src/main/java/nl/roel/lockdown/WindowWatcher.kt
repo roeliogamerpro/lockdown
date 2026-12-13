@@ -12,13 +12,25 @@ import android.view.accessibility.AccessibilityWindowInfo
 class WindowWatcher : AccessibilityService() {
     companion object {
         @Volatile var instance: WindowWatcher? = null
-        /** Apps you may switch to during focus: only Claude, to help with your work. */
-        val ALLOWED = setOf("com.anthropic.claude")
+        /** Apps you may switch to during focus: Claude, and the camera and photo/file pickers Claude opens. */
+        val ALLOWED = mutableSetOf(
+            "com.anthropic.claude",
+            "com.nothing.camera",
+            "com.android.camera",
+            "com.android.camera2",
+            "com.google.android.GoogleCamera",
+            "com.android.documentsui",
+            "com.google.android.documentsui",
+            "com.google.android.providers.media.module",
+            "com.android.providers.media.module",
+            "com.google.android.photopicker",
+            "com.google.android.apps.photos",
+        )
 
         /** Another app (not an allowed one) has a window on screen (pop-up view, split screen, recents, …). */
         @Volatile var otherAppVisible = false
 
-        /** The Claude app has a window on screen. */
+        /** Claude (or the camera or picker it opened) has a window on screen. */
         @Volatile var claudeVisible = false
 
         fun refresh() {
@@ -27,6 +39,7 @@ class WindowWatcher : AccessibilityService() {
     }
 
     override fun onServiceConnected() {
+        addCameraApps()
         instance = this
         check()
     }
@@ -50,5 +63,13 @@ class WindowWatcher : AccessibilityService() {
         }.getOrDefault(emptyList())
         otherAppVisible = apps.any { it != packageName && it !in ALLOWED }
         claudeVisible = apps.any { it in ALLOWED }
+    }
+
+    /** Whatever camera app this phone uses for "take a photo". */
+    private fun addCameraApps() {
+        runCatching {
+            val intent = android.content.Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE)
+            packageManager.queryIntentActivities(intent, 0).forEach { ALLOWED.add(it.activityInfo.packageName) }
+        }
     }
 }

@@ -82,15 +82,27 @@ async function getNights(from: string, to: string, config: BedtimeSettings): Pro
   return result;
 }
 
+/**
+ * The sleep sequence: the last 15 minutes before the bedtime. The PC locks (sleep mode) and the lamp dims, the PC
+ * shuts down 5 minutes before, and exactly at the bedtime the smart socket and then the lamp switch off.
+ */
+export const SEQUENCE_MINUTES = 15;
+export const SHUTDOWN_BEFORE_MINUTES = 5;
+
 export type BedtimePhase = "off" | "warning" | "locked";
 
 export type BedtimeLive = {
   phase: BedtimePhase;
   /** The night that is coming up or running now, for the dashboard. */
   night: string | null;
+  /** The bedtime: socket and lamp off. */
   targetAt: string | null;
   unlockAt: string | null;
   warnAt: string | null;
+  /** Start of the sleep sequence (the lock), 15 minutes before the bedtime. */
+  lockAt: string | null;
+  /** When the PC shuts down, 5 minutes before the bedtime. */
+  shutdownAt: string | null;
   status: NightStatus | null;
 };
 
@@ -101,13 +113,14 @@ export async function currentBedtime(now = new Date()): Promise<BedtimeLive> {
   const nights = await getNights(addDays(today, -1), today, config);
   const yesterday = nights.get(addDays(today, -1));
   const night = yesterday && now < yesterday.unlockAt ? yesterday : nights.get(today) ?? null;
-  if (!night) return { phase: "off", night: null, targetAt: null, unlockAt: null, warnAt: null, status: null };
+  if (!night) return { phase: "off", night: null, targetAt: null, unlockAt: null, warnAt: null, lockAt: null, shutdownAt: null, status: null };
 
-  const warnAt = new Date(night.targetAt.getTime() - config.warnMinutes * 60_000);
+  const lockAt = new Date(night.targetAt.getTime() - SEQUENCE_MINUTES * 60_000);
+  const warnAt = new Date(lockAt.getTime() - config.warnMinutes * 60_000);
   let phase: BedtimePhase = "off";
   if (night.status === "scheduled") {
-    if (now >= night.targetAt && now < night.unlockAt) phase = "locked";
-    else if (now >= warnAt && now < night.targetAt) phase = "warning";
+    if (now >= lockAt && now < night.unlockAt) phase = "locked";
+    else if (now >= warnAt && now < lockAt) phase = "warning";
   }
   // From the warning on, the night is fixed: changing the schedule later doesn't move tonight's goal.
   if (phase !== "off" && !night.stored) {
@@ -122,8 +135,30 @@ export async function currentBedtime(now = new Date()): Promise<BedtimeLive> {
     targetAt: night.targetAt.toISOString(),
     unlockAt: night.unlockAt.toISOString(),
     warnAt: warnAt.toISOString(),
+    lockAt: lockAt.toISOString(),
+    shutdownAt: new Date(night.targetAt.getTime() - SHUTDOWN_BEFORE_MINUTES * 60_000).toISOString(),
     status: night.status,
   };
+}
+
+/**
+ * "I'm going to bed now": the sleep sequence starts right away, so tonight's bedtime becomes 15 minutes from now.
+ * The unlock moment stays what the schedule says (08:00 when there is no schedule for tonight).
+ */
+export async function goToBedNow(now = new Date()) {
+  const config = await getBedtimeSettings();
+  const today = localDay(now);
+  const nights = await getNights(addDays(today, -1), today, config);
+  const yesterday = nights.get(addDays(today, -1));
+  const current = yesterday && now < yesterday.unlockAt ? yesterday : null;
+  const night = current?.night ?? today;
+  const scheduled = current ?? nights.get(today) ?? null;
+  const targetAt = new Date(now.getTime() + SEQUENCE_MINUTES * 60_000);
+  let unlockAt = scheduled?.unlockAt ?? nightTimes(night, { bedtime: "23:00", unlock: "08:00" }).unlockAt;
+  if (unlockAt.getTime() < targetAt.getTime() + 4 * 3_600_000) unlockAt = new Date(targetAt.getTime() + 6 * 3_600_000);
+  const values = { night, targetAt, unlockAt, graceMinutes: config.graceMinutes, status: "scheduled" as NightStatus, unlockedAt: null };
+  await db.insert(bedtimeNights).values(values).onConflictDoUpdate({ target: bedtimeNights.night, set: values });
+  return currentBedtime(now);
 }
 
 /** Unlock during the bedtime lock. Allowed, but the night counts as missed. */

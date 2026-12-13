@@ -12,11 +12,20 @@ data class Session(
     val startedAt: Long,
     val endsAt: Long,
     val pomodoro: Pomodoro?,
-    /** Breaks bought with gems: (start, length) in ms. */
-    val pauses: List<Pair<Long, Long>> = emptyList(),
+    /** Breaks bought with gems and past holds: start, length (ms), hold. */
+    val pauses: List<Triple<Long, Long, Boolean>> = emptyList(),
+    /** Paused: the timer stands still from here, the lock stays on. */
+    val pausedAt: Long? = null,
 )
 
-data class Bedtime(val phase: String, val targetAt: Long?, val unlockAt: Long?, val status: String?)
+data class Bedtime(
+    val phase: String,
+    val targetAt: Long?,
+    val unlockAt: Long?,
+    val status: String?,
+    /** Start of the 15-minute sleep sequence. */
+    val lockAt: Long? = null,
+)
 
 /** What the server sends on /api/stream (the parts the phone needs). */
 data class LiveState(val session: Session?, val bedtime: Bedtime, val serverTime: Long)
@@ -43,9 +52,10 @@ fun parseState(json: String): LiveState {
             pauses = it.optJSONArray("pauses")?.let { arr ->
                 (0 until arr.length()).map { i ->
                     val pause = arr.getJSONObject(i)
-                    time(pause.getString("at"))!! to pause.getInt("minutes") * 60_000L
+                    Triple(time(pause.getString("at"))!!, (pause.getDouble("minutes") * 60_000).toLong(), pause.optBoolean("hold", false))
                 }
             } ?: emptyList(),
+            pausedAt = time(it.opt("pausedAt")),
         )
     }
     val b = o.getJSONObject("bedtime")
@@ -54,17 +64,22 @@ fun parseState(json: String): LiveState {
         targetAt = time(b.opt("targetAt")),
         unlockAt = time(b.opt("unlockAt")),
         status = if (b.isNull("status")) null else b.optString("status"),
+        lockAt = time(b.opt("lockAt")),
     )
     return LiveState(session, bedtime, time(o.getString("serverTime"))!!)
 }
 
 /** Same rules as the server (src/lib/pomodoro.ts): no break after the last round. */
-fun phaseAt(session: Session, now: Long): Phase {
-    // A break bought with gems is a pause: the plan carries on afterwards, that much later.
+fun phaseAt(session: Session, realNow: Long): Phase {
+    // Paused: time stands still (the lock stays on). A bought break is a pause after which the plan carries on.
+    var now = session.pausedAt?.let { minOf(realNow, it) } ?: realNow
     var shift = 0L
-    for ((start, length) in session.pauses.sortedBy { it.first }) {
+    for ((start, length, hold) in session.pauses.sortedBy { it.first }) {
         if (now < start) break
-        if (now < start + length) return Phase("break", 1, session.pomodoro?.rounds ?: 1, start, start + length, bought = true)
+        if (now < start + length) {
+            if (hold) { now = start; break }
+            return Phase("break", 1, session.pomodoro?.rounds ?: 1, start, start + length, bought = true)
+        }
         shift += length
     }
     val p = planPhase(session.copy(endsAt = session.endsAt - shift), now - shift)
@@ -90,7 +105,8 @@ fun lockReason(state: LiveState, now: Long): String? {
     val b = state.bedtime
     if (b.phase == "locked" && b.status == "scheduled" && (b.unlockAt == null || now < b.unlockAt)) return "bedtime"
     val s = state.session ?: return null
-    if (now >= s.endsAt) return null
+    // Paused: the end moves on when it resumes, so the lock stays.
+    if (s.pausedAt == null && now >= s.endsAt) return null
     return if (phaseAt(s, now).isBreak) null else "focus"
 }
 

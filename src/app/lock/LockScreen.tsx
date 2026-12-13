@@ -4,6 +4,7 @@ import { clock } from "@/components/BedtimeCard";
 import { Chat } from "@/components/Chat";
 import { BuyBreak } from "@/components/BuyBreak";
 import { HoldButton } from "@/components/HoldButton";
+import { PauseButton } from "@/components/PauseButton";
 import { formatClock, Timer } from "@/components/Timer";
 import { CityScene, useCity } from "@/components/city/CityScene";
 import type { Frame } from "@/components/city/engine";
@@ -20,7 +21,7 @@ export function LockScreen({
   screen,
   claudeWindow = false,
   claudeScreen = false,
-  shutdownAt = null,
+  shutdownAt: shutdownAtArg = null,
 }: {
   token: string;
   screen: "main" | "extra" | "warning";
@@ -30,6 +31,7 @@ export function LockScreen({
   /** When the agent shuts Windows down at bedtime (ms, server time). */
   shutdownAt?: number | null;
 }) {
+  const shutdownAtProp = shutdownAtArg;
   const { state, offset } = useLive(token);
   const now = useNow(offset);
   const session = state?.session ?? null;
@@ -44,9 +46,9 @@ export function LockScreen({
       <main className="flex h-screen flex-col justify-center border border-amber-400/60 bg-zinc-950 px-5 select-none">
         <p className="text-xs tracking-widest text-amber-300 uppercase">Bedtime</p>
         <p className="mt-1 text-lg">
-          PC locks in{" "}
+          Sleep mode in{" "}
           <span className="font-mono tabular-nums">
-            {bedtime?.targetAt ? formatClock(new Date(bedtime.targetAt).getTime() - now) : "–"}
+            {bedtime?.lockAt ? formatClock(new Date(bedtime.lockAt).getTime() - now) : "–"}
           </span>
         </p>
         <p className="text-sm text-zinc-400">Save your work and wrap it up.</p>
@@ -72,6 +74,9 @@ export function LockScreen({
   }
 
   if (bedtimeLocked && bedtime?.unlockAt) {
+    // The server says when the PC shuts down (5 minutes before the bedtime); the agent's own value is a fallback.
+    const beforeLightsOut = bedtime.targetAt ? now < new Date(bedtime.targetAt).getTime() : false;
+    const shutdownAt = beforeLightsOut ? (bedtime.shutdownAt ? new Date(bedtime.shutdownAt).getTime() : shutdownAtProp) : null;
     const unlock = async () => {
       await fetch(`/api/bedtime?token=${encodeURIComponent(token)}`, {
         method: "POST",
@@ -90,7 +95,8 @@ export function LockScreen({
             <p className="text-xl text-zinc-300">
               {shutdownAt > now ? (
                 <>
-                  Your PC shuts down in <span className="font-mono text-accent-100 tabular-nums">{formatClock(shutdownAt - now)}</span>. Save your work.
+                  Sleep mode. Your PC shuts down in <span className="font-mono text-accent-100 tabular-nums">{formatClock(shutdownAt - now)}</span>, the
+                  lights go out at {clock(bedtime.targetAt ?? bedtime.unlockAt)}.
                 </>
               ) : (
                 "Shutting down…"
@@ -133,7 +139,10 @@ export function LockScreen({
               {session.task && <p className="max-w-md text-2xl leading-snug text-zinc-50">{session.task}</p>}
               <p className="text-sm text-zinc-400">Your PC unlocks when the time is up.</p>
               <HoldButton onDone={giveUp} ms={5000}>Hold 5 seconds to give up</HoldButton>
-              <BuyBreak token={token} className="w-full" />
+              <div className="flex w-full gap-2">
+                <PauseButton session={session} token={token} className="flex-1" />
+              </div>
+              {!session.pausedAt && <BuyBreak token={token} className="w-full" />}
             </div>
           </div>
         ) : (

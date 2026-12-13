@@ -87,6 +87,12 @@ object HealthSync {
                 val records = client.readRecords(ReadRecordsRequest(TotalCaloriesBurnedRecord::class, range, fromBand, pageSize = 1000)).records
                 if (records.isNotEmpty()) kcal = records.sumOf { it.energy.inKilocalories }
             }
+            if (kcal == null && HealthPermission.getReadPermission(ActiveCaloriesBurnedRecord::class) in granted) {
+                // Nothing from the band (yet) today: active calories from any app that recorded them.
+                val result = client.aggregate(AggregateRequest(setOf(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL), range))
+                kcal = result[ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL]?.inKilocalories?.takeIf { it > 0 }
+            }
+            // No number at all: send nothing, so the server keeps what it had instead of clearing it.
             kcal?.let { o.put("calories", it.toInt()) }
 
             if (HealthPermission.getReadPermission(SleepSessionRecord::class) in granted) {

@@ -85,3 +85,12 @@ export async function caller(request: Request): Promise<Caller | null> {
 export function unauthorized() {
   return Response.json({ error: "Not logged in" }, { status: 401 });
 }
+
+/**
+ * Responses to requests made with `?token=` (a device such as the control deck on the iPad) may be read by any page:
+ * the token is the permission, cookies play no part.
+ */
+export function withDeviceCors(request: Request, response: Response) {
+  if (new URL(request.url).searchParams.has("token")) response.headers.set("Access-Control-Allow-Origin", "*");
+  return response;
+}

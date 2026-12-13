@@ -439,3 +439,68 @@ export const GradeShader = {
     }
   `,
 };
+
+/**
+ * Rain and snow drawn over the whole screen (not only above the island): big slanted streaks in a few depth layers,
+ * or soft drifting flakes. Runs after tone mapping, so it works in display colours.
+ */
+export const WeatherShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uTime: { value: 0 },
+    uRain: { value: 0 },
+    uSnow: { value: 0 },
+    uNight: { value: 0 },
+    uRes: { value: new THREE.Vector2(1, 1) },
+  },
+  vertexShader: /* glsl */ `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float uTime, uRain, uSnow, uNight;
+    uniform vec2 uRes;
+    varying vec2 vUv;
+    float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+
+    float rainLayer(vec2 uv, float columns, float speed, float seed) {
+      uv.x += uv.y * 0.22;                       // slanted by the wind
+      vec2 p = vec2(uv.x * columns, uv.y * columns * 0.12 + uTime * speed);
+      vec2 cell = floor(p);
+      vec2 f = fract(p);
+      float h = hash(cell + seed);
+      if (h > uRain * 0.85 + 0.1) return 0.0;    // fewer drops in light rain
+      float x = abs(f.x - (0.15 + 0.7 * fract(h * 7.31)));
+      float width = 0.045;
+      float streak = (1.0 - smoothstep(0.0, width, x)) * smoothstep(0.0, 0.35, f.y) * (1.0 - smoothstep(0.75, 1.0, f.y));
+      return streak;
+    }
+
+    float snowLayer(vec2 uv, float cells, float speed, float seed) {
+      vec2 p = uv * cells + vec2(sin(uTime * 0.4 + seed) * 0.6, uTime * speed);
+      vec2 cell = floor(p);
+      vec2 f = fract(p);
+      float h = hash(cell + seed);
+      if (h > uSnow * 0.8 + 0.1) return 0.0;
+      vec2 c = vec2(0.2 + 0.6 * fract(h * 3.7), 0.2 + 0.6 * fract(h * 9.1));
+      c.x += sin(uTime * 1.3 + h * 20.0) * 0.12;
+      float r = 0.06 + 0.07 * fract(h * 5.3);
+      return 1.0 - smoothstep(r * 0.4, r, length(f - c));
+    }
+
+    void main() {
+      vec3 col = texture2D(tDiffuse, vUv).rgb;
+      vec2 uv = vec2(vUv.x * uRes.x / uRes.y, vUv.y);
+      if (uRain > 0.01) {
+        float drops = rainLayer(uv, 26.0, 2.6, 1.0) * 0.9 + rainLayer(uv, 40.0, 3.4, 7.0) * 0.6 + rainLayer(uv, 62.0, 4.2, 13.0) * 0.4;
+        vec3 tint = mix(vec3(0.8, 0.86, 0.95), vec3(0.6, 0.72, 0.95), uNight);
+        col = mix(col, col * 0.86 + tint * 0.08, uRain * 0.5);   // grey, wet air
+        col = mix(col, tint, clamp(drops, 0.0, 1.0) * 0.45 * uRain);
+      }
+      if (uSnow > 0.01) {
+        float flakes = snowLayer(uv, 9.0, 0.35, 2.0) + snowLayer(uv, 15.0, 0.5, 5.0) * 0.8 + snowLayer(uv, 24.0, 0.7, 11.0) * 0.6;
+        col = mix(col, col * 0.9 + vec3(0.08), uSnow * 0.4);
+        col = mix(col, vec3(0.97), clamp(flakes, 0.0, 1.0) * 0.85 * uSnow);
+      }
+      gl_FragColor = vec4(col, 1.0);
+    }
+  `,
+};

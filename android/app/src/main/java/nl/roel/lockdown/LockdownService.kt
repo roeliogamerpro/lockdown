@@ -333,11 +333,12 @@ class LockdownService : Service() {
             text != null -> text to null
             current == null -> (if (connected.value) "Verbonden" else "Verbinden…") to null
             current.bedtime.phase == "locked" && current.bedtime.status == "scheduled" -> "Bedtijd" to current.bedtime.unlockAt
+            current.session != null && current.session.pausedAt != null -> "Gepauzeerd · nog steeds in focus" to null
             current.session != null && now < current.session.endsAt -> {
                 val phase = phaseAt(current.session, now)
                 (if (phase.isBreak) "Berichtenpauze" else if (phase.rounds > 1) "Focus · ronde ${phase.round}/${phase.rounds}" else "Focus") to phase.endsAt
             }
-            current.bedtime.phase == "warning" -> "Bedtijd om ${hhmm(current.bedtime.targetAt)}" to current.bedtime.targetAt
+            current.bedtime.phase == "warning" -> "Slaapmodus om ${hhmm(current.bedtime.lockAt ?: current.bedtime.targetAt)}" to (current.bedtime.lockAt ?: current.bedtime.targetAt)
             else -> (if (connected.value) "Klaar voor een sessie" else "Verbinden…") to null
         }
         val key = "$line|$until"

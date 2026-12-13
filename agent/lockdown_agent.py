@@ -6,8 +6,9 @@ Listens to the Lockdown server and locks this PC while a session runs:
 - Desk mode: a lock window on every monitor. On the main monitor the timer, with claude.ai next to it, so you can
              ask Claude with your own account (no API key needed).
 - PC mode:   the browser only opens the sites you picked (Chrome, Edge, Brave and Firefox policies).
-- Bedtime:   a small warning in the corner before it, then the full-screen lock, and `shutdown_after_minutes` later
-             Windows shuts down (the home service on spectre then switches the socket off).
+- Bedtime:   a small warning in the corner before it, then the sleep sequence: the full-screen lock 15 minutes
+             before the bedtime, Windows shuts down 5 minutes before it, and at the bedtime the home service on
+             spectre switches the socket and the lamp off.
 
 The apps in `blocked_apps` are closed for as long as a session or the bedtime lock runs. With Pomodoro the locks
 lift during each message break: the lock screen goes away, the browser is free and `messaging_apps` may run.
@@ -82,12 +83,18 @@ def parse_time(text: str) -> float:
 
 def phase_at(session: dict, now: float) -> str:
     """ "work" or "break" at `now` (seconds). Same rules as src/lib/pomodoro.ts: no break after the last round,
-    and a break bought with gems is a pause after which the plan carries on."""
+    and a break bought with gems is a pause after which the plan carries on. Paused (on hold): time stands still
+    and the lock stays on; a past hold only moves the plan on."""
+    if session.get("paused_at"):
+        now = min(now, session["paused_at"])
     shift = 0.0
-    for start, length in sorted(session.get("pauses", [])):
+    for start, length, hold in sorted(session.get("pauses", [])):
         if now < start:
             break
         if now < start + length:
+            if hold:
+                now = start
+                break
             return "break"
         shift += length
     plan = session.get("pomodoro")
@@ -109,10 +116,11 @@ CHROMIUM_KEYS = {
     "Brave": r"SOFTWARE\Policies\BraveSoftware\Brave",
 }
 FIREFOX_KEY = r"SOFTWARE\Policies\Mozilla\Firefox\WebsiteFilter"
-BROWSER_PROCESSES = ["chrome.exe", "msedge.exe", "brave.exe", "firefox.exe"]
-# Browsers that ignore these policies (Opera and Opera GX): closed for as long as PC mode runs, so studying happens in
-# Edge, Chrome, Brave or Firefox, where the site list works.
-UNLIMITED_BROWSERS = ["opera.exe"]
+BROWSER_PROCESSES = ["chrome.exe", "msedge.exe", "brave.exe", "firefox.exe", "opera.exe"]
+# Always reachable in PC mode next to your own sites: Lockdown itself and Claude.
+ALWAYS_ALLOWED = ["claude.ai", "anthropic.com", "claudeusercontent.com"]
+PAC_PORT = 8765
+INTERNET_SETTINGS = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings"
 
 
 def policy_lists(sites: list[str], server_host: str) -> dict[str, list[str]]:
@@ -210,6 +218,127 @@ class BrowserLock:
         write_state(state)
         refresh_policies()
         log.info("Browser policies removed")
+
+
+class SiteFilter:
+    """
+    Limits every browser in PC mode, Opera and Opera GX included (they ignore the policies above): Windows gets an
+    automatic proxy script (PAC) from this agent that sends the allowed sites straight through and everything else
+    to this agent, which answers with a "blocked" page. If the agent is gone, the script can't be loaded and browsers
+    simply connect directly, so this can never cut the internet off.
+    """
+
+    def __init__(self):
+        self.allowed: list[str] = []
+        self.server = None
+
+    def pac(self) -> str:
+        sites = json.dumps(self.allowed)
+        return (
+            "var allowed = " + sites + ";\n"
+            "function FindProxyForURL(url, host) {\n"
+            "  host = host.toLowerCase();\n"
+            '  if (isPlainHostName(host) || host == "localhost" || host == "127.0.0.1") return "DIRECT";\n'
+            "  for (var i = 0; i < allowed.length; i++) {\n"
+            '    if (host == allowed[i] || dnsDomainIs(host, "." + allowed[i])) return "DIRECT";\n'
+            "  }\n"
+            f'  return "PROXY 127.0.0.1:{PAC_PORT}";\n'
+            "}\n"
+        )
+
+    def serve(self) -> None:
+        if self.server:
+            return
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        flt = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):  # quiet
+                pass
+
+            def do_GET(self):
+                if self.path.startswith("/lockdown.pac"):
+                    body = flt.pac().encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/x-ns-proxy-autoconfig")
+                    self.send_header("Cache-Control", "no-store")
+                else:
+                    host = urlparse(self.path).hostname or self.path
+                    body = (
+                        "<!doctype html><meta charset=utf-8><title>Blocked by Lockdown</title>"
+                        "<body style='background:#050b17;color:#c3d5ea;font:18px system-ui;display:grid;place-items:center;height:100vh;margin:0'>"
+                        f"<div><h1 style='color:#8ef3ff'>Blocked by Lockdown</h1><p>{host} is not on your list for this session.</p></div>"
+                    ).encode()
+                    self.send_response(403)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            do_POST = do_HEAD = do_GET
+
+            def do_CONNECT(self):  # https to a site that isn't allowed
+                self.send_error(403, "Blocked by Lockdown")
+
+        try:
+            self.server = ThreadingHTTPServer(("127.0.0.1", PAC_PORT), Handler)
+        except OSError as error:
+            log.error("Site filter could not start on port %d: %s", PAC_PORT, error)
+            return
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def apply(self, sites: list[str], server_host: str, key: str) -> None:
+        self.allowed = list(dict.fromkeys([s.lower() for s in [*sites, server_host, *ALWAYS_ALLOWED] if s]))
+        self.serve()
+        state = read_state()
+        if "proxy_backup" not in state:
+            state["proxy_backup"] = self._read()
+            write_state(state)
+        # A new address per session, so browsers don't keep an old script.
+        self._write(f"http://127.0.0.1:{PAC_PORT}/lockdown.pac?s={quote(key)}")
+        log.info("Site filter on for %s", ", ".join(self.allowed))
+
+    def remove(self) -> None:
+        state = read_state()
+        if "proxy_backup" not in state:
+            return
+        self._write(state.pop("proxy_backup"))
+        write_state(state)
+        log.info("Site filter off")
+
+    @staticmethod
+    def _read() -> str | None:
+        if not IS_WINDOWS:
+            return None
+        import winreg
+
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, INTERNET_SETTINGS) as handle:
+                return str(winreg.QueryValueEx(handle, "AutoConfigURL")[0])
+        except FileNotFoundError:
+            return None
+
+    @staticmethod
+    def _write(url: str | None) -> None:
+        if not IS_WINDOWS:
+            log.info("[dry run] AutoConfigURL = %s", url)
+            return
+        import ctypes
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, INTERNET_SETTINGS, 0, winreg.KEY_SET_VALUE) as handle:
+            if url:
+                winreg.SetValueEx(handle, "AutoConfigURL", 0, winreg.REG_SZ, url)
+            else:
+                try:
+                    winreg.DeleteValue(handle, "AutoConfigURL")
+                except FileNotFoundError:
+                    pass
+        # Tell running programs the proxy settings changed (39 = settings changed, 37 = refresh).
+        wininet = ctypes.windll.wininet
+        wininet.InternetSetOptionW(None, 39, None, 0)
+        wininet.InternetSetOptionW(None, 37, None, 0)
 
 
 def refresh_policies() -> None:
@@ -434,6 +563,7 @@ class Agent:
         self.server_host = urlparse(self.server).hostname or ""
         self.token = config["token"]
         self.browser_lock = BrowserLock(Registry(), config["restart_browsers"])
+        self.site_filter = SiteFilter()
         self.lock_windows = LockWindows(self.server, self.token, config["claude_window"])
         self.lock = threading.Lock()
         self.session: dict | None = None  # what the server says now
@@ -459,14 +589,20 @@ class Agent:
                     "started_at": parse_time(session["startedAt"]),
                     "ends_at": parse_time(session["endsAt"]),
                     "pomodoro": session.get("pomodoro"),
-                    "pauses": [(parse_time(p["at"]), p["minutes"] * 60) for p in session.get("pauses") or []],
+                    "pauses": [(parse_time(p["at"]), p["minutes"] * 60, bool(p.get("hold"))) for p in session.get("pauses") or []],
+                    "paused_at": parse_time(session["pausedAt"]) if session.get("pausedAt") else None,
                 }
                 if session
                 else None
             )
             phase = bedtime.get("phase", "off")
             self.bedtime = (
-                {"phase": phase, "unlock_at": parse_time(bedtime["unlockAt"]), "target_at": parse_time(bedtime["targetAt"])}
+                {
+                    "phase": phase,
+                    "unlock_at": parse_time(bedtime["unlockAt"]),
+                    "target_at": parse_time(bedtime["targetAt"]),
+                    "shutdown_at": parse_time(bedtime["shutdownAt"]) if bedtime.get("shutdownAt") else None,
+                }
                 if phase != "off" and bedtime.get("unlockAt") and bedtime.get("targetAt")
                 else None
             )
@@ -476,11 +612,11 @@ class Agent:
         return time.time() + self.clock_offset
 
     def shutdown_at(self) -> float | None:
-        """When Windows shuts down tonight (server time), or None."""
-        minutes = self.config["shutdown_after_minutes"]
-        if minutes is None or not self.bedtime or self.bedtime["phase"] != "locked":
+        """When Windows shuts down tonight (server time), or None: 5 minutes before the bedtime, so it is off before
+        the smart socket cuts the power exactly at the bedtime. `shutdown_after_minutes: null` turns it off."""
+        if self.config["shutdown_after_minutes"] is None or not self.bedtime or self.bedtime["phase"] != "locked":
             return None
-        return self.bedtime["target_at"] + minutes * 60
+        return self.bedtime.get("shutdown_at") or self.bedtime["target_at"] - 5 * 60
 
     def check_shutdown(self, now: float) -> None:
         """Shuts Windows down once it's time, and cancels a pending shutdown when the lock was lifted in time."""
@@ -532,9 +668,11 @@ class Agent:
             if pc_session and self.policy_for != pc_session["id"]:
                 # The browser is restarted once per session; after a break the list comes back without a restart.
                 first_time = self.restarted_for != pc_session["id"]
+                self.site_filter.apply(pc_session["sites"], self.server_host, pc_session["id"])
                 self.browser_lock.apply(pc_session["sites"], self.server_host, restart=first_time)
                 self.policy_for = self.restarted_for = pc_session["id"]
             elif not pc_session and self.policy_for:
+                self.site_filter.remove()
                 self.browser_lock.remove()
                 self.policy_for = None
         except PermissionError:
@@ -552,6 +690,9 @@ class Agent:
         if read_state().get("policy_backups"):
             log.info("Removing browser policies left over from an earlier run")
             self.browser_lock.remove()
+        if "proxy_backup" in read_state():
+            log.info("Removing the site filter left over from an earlier run")
+            self.site_filter.remove()
 
     # Runs every 2 seconds.
     def enforce_loop(self) -> None:
@@ -559,7 +700,8 @@ class Agent:
             with self.lock:
                 now = self.now()
                 # Without the server (offline, server down) the PC still unlocks on time, never later.
-                if self.session and now >= self.session["ends_at"] + 5:
+                # (Not while paused: then the end moves on when the session resumes.)
+                if self.session and not self.session.get("paused_at") and now >= self.session["ends_at"] + 5:
                     log.info("Session time is up (local clock)")
                     self.session = None
                 if self.bedtime and self.bedtime["phase"] == "locked" and now >= self.bedtime["unlock_at"] + 5:
@@ -573,10 +715,6 @@ class Agent:
                 busy = bedtime_locked or bool(self.session)
             if busy:
                 blocked = list(self.config["blocked_apps"])
-                with self.lock:
-                    pc_focus = bool(self.session and self.session["mode"] == "pc" and not in_break)
-                if pc_focus:
-                    blocked += UNLIMITED_BROWSERS
                 if in_break and not bedtime_locked:
                     allowed = {name.lower() for name in self.config["messaging_apps"]}
                     blocked = [name for name in blocked if name.lower() not in allowed]

@@ -14,26 +14,41 @@ export function BedtimeCard({ bedtime, now }: { bedtime: LiveBedtime; now: numbe
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  async function act(action: "skip" | "unskip" | "unlock") {
+  async function act(action: "skip" | "unskip" | "unlock" | "now") {
     setBusy(true);
     setError("");
     const res = await fetch("/api/bedtime", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(action === "unlock" ? { action } : { action, night: bedtime.night }),
+      body: JSON.stringify(action === "unlock" || action === "now" ? { action } : { action, night: bedtime.night }),
     });
     if (!res.ok) setError((await res.json().catch(() => null))?.error ?? "That didn't work");
     setBusy(false);
   }
 
+  const sleepNow = (
+    <button
+      className="btn-primary"
+      disabled={busy}
+      onClick={() => act("now")}
+      title="Starts the 15-minute sleep sequence now: PC locks, lamp dims, PC off after 10 minutes, power off at 15"
+    >
+      Going to bed now
+    </button>
+  );
+
   if (!bedtime.night || !bedtime.targetAt || !bedtime.unlockAt) {
     return (
-      <div className="card flex items-center justify-between gap-4">
+      <div className="card flex flex-wrap items-center justify-between gap-4">
         <div>
           <p className="text-xs tracking-wide text-zinc-500 uppercase">Bedtime</p>
           <p className="mt-1 text-sm text-zinc-300">No bedtime tonight.</p>
+          {error && <p className="mt-1 text-sm text-bad-300">{error}</p>}
         </div>
-        <Link href="/settings" className="btn-ghost">Set bedtime</Link>
+        <div className="flex gap-2">
+          {sleepNow}
+          <Link href="/settings" className="btn-ghost">Set bedtime</Link>
+        </div>
       </div>
     );
   }
@@ -50,18 +65,24 @@ export function BedtimeCard({ bedtime, now }: { bedtime: LiveBedtime; now: numbe
           <p className="mt-1 text-lg">Unlocked early: tonight counts as missed</p>
         ) : bedtime.phase === "warning" ? (
           <p className="mt-1 text-lg text-amber-300">
-            Lock in <span className="font-mono tabular-nums">{formatClock(new Date(bedtime.targetAt).getTime() - now)}</span>, wrap it up
+            Sleep mode in <span className="font-mono tabular-nums">{formatClock(new Date(bedtime.lockAt ?? bedtime.targetAt).getTime() - now)}</span>, wrap it up
           </p>
         ) : bedtime.phase === "locked" ? (
-          <p className="mt-1 text-lg">Locked until {clock(bedtime.unlockAt)}. Go to sleep.</p>
+          <p className="mt-1 text-lg">
+            {now < new Date(bedtime.targetAt).getTime() ? `Sleep mode: lights out at ${clock(bedtime.targetAt)}` : `Locked until ${clock(bedtime.unlockAt)}. Go to sleep.`}
+          </p>
         ) : (
           <p className="mt-1 text-lg">
-            {clock(bedtime.targetAt)} <span className="text-sm text-zinc-500">· unlocks {clock(bedtime.unlockAt)}</span>
+            {clock(bedtime.targetAt)}{" "}
+            <span className="text-sm text-zinc-500">
+              · sleep mode from {clock(bedtime.lockAt ?? bedtime.targetAt)} · unlocks {clock(bedtime.unlockAt)}
+            </span>
           </p>
         )}
         {error && <p className="mt-1 text-sm text-bad-300">{error}</p>}
       </div>
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
+        {bedtime.phase !== "locked" && sleepNow}
         {beforeWarning && bedtime.status === "scheduled" && (
           <button className="btn-ghost" disabled={busy} onClick={() => act("skip")} title="For a late match or shift. Only before the warning.">
             Skip tonight

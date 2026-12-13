@@ -11,7 +11,9 @@ export type LiveSession = {
   endsAt: string;
   plannedMinutes: number;
   pomodoro: { workMinutes: number; breakMinutes: number; rounds: number } | null;
-  pauses: { at: string; minutes: number }[];
+  pauses: { at: string; minutes: number; hold?: boolean }[];
+  /** Paused: the timer stands still from here (the lock stays on). */
+  pausedAt: string | null;
   phase: { kind: "work" | "break"; round: number; rounds: number; endsAt: string; bought?: boolean };
 };
 
@@ -21,6 +23,10 @@ export type LiveBedtime = {
   targetAt: string | null;
   unlockAt: string | null;
   warnAt: string | null;
+  /** Start of the 15-minute sleep sequence (the lock). */
+  lockAt: string | null;
+  /** The PC shuts down, 5 minutes before the bedtime. */
+  shutdownAt: string | null;
   status: "scheduled" | "skipped" | "unlocked" | null;
 };
 

@@ -20,6 +20,18 @@ object Api {
         return connection
     }
 
+    /** GET: the body, or null when it failed. */
+    fun get(context: Context, path: String): String? {
+        val connection = open(context, path)
+        return try {
+            if (connection.responseCode in 200..299) connection.inputStream.bufferedReader().readText() else null
+        } catch (error: Exception) {
+            null
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     /** Returns null when it worked, otherwise the error to show. */
     fun send(context: Context, path: String, method: String, body: JSONObject? = null): String? {
         val connection = open(context, path, method)

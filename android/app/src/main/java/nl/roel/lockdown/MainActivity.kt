@@ -15,8 +15,16 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import android.annotation.SuppressLint
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.layout.width
+import androidx.core.content.FileProvider
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -200,44 +208,108 @@ private fun MainScreen(resumes: Int) {
         }
     }
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    val pager = rememberPagerState(pageCount = { 3 })
+    val current = state
+    val reason = current?.let { lockReason(it, now) }
+
+    // Three pages you swipe between, Clash Royale style: focus, sleep and your map, with tabs at the bottom.
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             Text("Lockdown", fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = AccentSoft)
             Box(Modifier.size(9.dp).clip(CircleShape).background(if (connected) Accent else Line))
         }
-
         deadline?.let {
-            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Bad).padding(16.dp)) {
+            Box(Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Bad).padding(16.dp)) {
                 Text("Blijf in Lockdown: nog ${clock(it - now)}", color = Bg, fontWeight = FontWeight.SemiBold)
             }
         }
-
-        val current = state
-        val reason = current?.let { lockReason(it, now) }
-        when {
-            current == null -> Panel { Text(if (connected) "Laden…" else "Verbinden met Lockdown…", color = Muted) }
-            current.bedtime.phase == "locked" && current.bedtime.status == "scheduled" -> BedtimePanel(current, now) {
-                call("/api/bedtime", "POST", JSONObject().put("action", "unlock"))
-            }
-            current.session != null && now < current.session.endsAt -> SessionPanel(
-                current,
-                now,
-                onClaude = { if (!openClaudeApp(context)) claudeInApp = true },
-                onBuyBreak = { call("/api/session/break", "POST") },
+        HorizontalPager(state = pager, modifier = Modifier.weight(1f)) { page ->
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                call("/api/session", "DELETE")
+                when (page) {
+                    0 -> {
+                        when {
+                            current == null -> Panel { Text(if (connected) "Laden…" else "Verbinden met Lockdown…", color = Muted) }
+                            current.bedtime.phase == "locked" && current.bedtime.status == "scheduled" -> BedtimePanel(current, now) {
+                                call("/api/bedtime", "POST", JSONObject().put("action", "unlock"))
+                            }
+                            current.session != null && (current.session.pausedAt != null || now < current.session.endsAt) -> SessionPanel(
+                                current,
+                                now,
+                                onClaude = { if (!openClaudeApp(context)) claudeInApp = true },
+                                onBuyBreak = { call("/api/session/break", "POST") },
+                                onPause = { paused -> call("/api/session/pause", "POST", JSONObject().put("paused", paused)) },
+                            ) {
+                                call("/api/session", "DELETE")
+                            }
+                            else -> StartPanel(current) { body -> call("/api/session", "POST", body) }
+                        }
+                        message?.let { Text(it, color = Bad) }
+                        if (reason == null) {
+                            HealthPanel(resumes)
+                            PermissionsPanel(resumes)
+                        }
+                    }
+                    1 -> {
+                        SleepPage(current, now, onSleepNow = { call("/api/bedtime", "POST", JSONObject().put("action", "now")) }) {
+                            call("/api/bedtime", "POST", JSONObject().put("action", "unlock"))
+                        }
+                        message?.let { Text(it, color = Bad) }
+                    }
+                    else -> MapPage(resumes, AccentSoft, Muted, Card)
+                }
             }
-            else -> StartPanel(current) { body -> call("/api/session", "POST", body) }
         }
-        message?.let { Text(it, color = Bad) }
+        Row(Modifier.fillMaxWidth().background(Card).padding(vertical = 6.dp)) {
+            listOf("Focus", "Slaap", "Kaart").forEachIndexed { i, label ->
+                val selected = pager.currentPage == i
+                Column(
+                    Modifier.weight(1f).clickable { scope.launch { pager.animateScrollToPage(i) } }.padding(vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(label, color = if (selected) AccentSoft else Muted, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+                    Box(Modifier.padding(top = 4.dp).width(28.dp).height(3.dp).clip(RoundedCornerShape(2.dp)).background(if (selected) Accent else Card))
+                }
+            }
+        }
+    }
+}
 
-        if (reason == null) {
-            HealthPanel(resumes)
-            PermissionsPanel(resumes)
+/** Tonight's bedtime, and "going to bed now": the 15-minute sleep sequence right away. */
+@Composable
+private fun SleepPage(state: LiveState?, now: Long, onSleepNow: () -> Unit, onUnlock: () -> Unit) {
+    val b = state?.bedtime
+    if (b != null && b.phase == "locked" && b.status == "scheduled") {
+        BedtimePanel(state, now, onUnlock)
+        return
+    }
+    Panel {
+        Text("SLAPEN", color = Muted, fontSize = 13.sp, letterSpacing = 2.sp)
+        when {
+            b?.targetAt == null -> Text("Geen bedtijd vanavond.", color = Color.White, fontSize = 20.sp)
+            b.status == "skipped" -> Text("Vanavond vrij.", color = Color.White, fontSize = 20.sp)
+            else -> {
+                Text("Bedtijd ${hhmm(b.targetAt)}", color = AccentSoft, fontSize = 34.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Slaapmodus vanaf ${hhmm(b.lockAt ?: b.targetAt)}: je pc gaat op slot en de lamp dimt. " +
+                        "5 minuten voor je bedtijd gaat je pc uit, om ${hhmm(b.targetAt)} gaan de stekker en de lamp uit." +
+                        (b.unlockAt?.let { " Vrij om ${hhmm(it)}." } ?: ""),
+                    color = Muted,
+                )
+            }
         }
+        Button(
+            onClick = onSleepNow,
+            modifier = Modifier.fillMaxWidth().height(56.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Bg),
+        ) { Text("Ik ga nu naar bed", fontSize = 17.sp, fontWeight = FontWeight.SemiBold) }
+        Text("Start de slaapreeks van een kwartier nu: slot, lamp dimt, pc uit na 10 minuten, licht en stroom uit na 15.", color = Muted, fontSize = 13.sp)
     }
 }
 
@@ -252,6 +324,16 @@ private fun openClaudeApp(context: android.content.Context): Boolean {
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun ClaudeScreen(state: LiveState?, now: Long, onBack: () -> Unit) {
+    val context = LocalContext.current
+    // Attaching a photo or file in claude.ai: a chooser with the camera next to your files.
+    var pending by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
+    var photo by remember { mutableStateOf<Uri?>(null) }
+    val chooser = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val picked = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
+        val answer = picked ?: if (result.resultCode == android.app.Activity.RESULT_OK) photo?.let { arrayOf(it) } else null
+        pending?.onReceiveValue(answer)
+        pending = null
+    }
     Column(Modifier.fillMaxSize()) {
         Row(
             Modifier.fillMaxWidth().background(Card).padding(horizontal = 16.dp, vertical = 10.dp),
@@ -271,6 +353,22 @@ private fun ClaudeScreen(state: LiveState?, now: Long, onBack: () -> Unit) {
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
                     webViewClient = WebViewClient()
+                    webChromeClient = object : WebChromeClient() {
+                        override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+                            pending?.onReceiveValue(null)
+                            pending = callback
+                            val dir = java.io.File(context.cacheDir, "shots").apply { mkdirs() }
+                            val file = java.io.File(dir, "photo-${System.currentTimeMillis()}.jpg")
+                            val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+                            photo = uri
+                            val camera = Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE)
+                                .putExtra(android.provider.MediaStore.EXTRA_OUTPUT, uri)
+                                .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            val intent = Intent.createChooser(params.createIntent(), "Foto of bestand")
+                                .putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(camera))
+                            return runCatching { chooser.launch(intent) }.isSuccess.also { if (!it) pending = null }
+                        }
+                    }
                     loadUrl("https://claude.ai/new")
                 }
             },
@@ -289,12 +387,23 @@ private fun Panel(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun SessionPanel(state: LiveState, now: Long, onClaude: () -> Unit, onBuyBreak: () -> Unit, onGiveUp: () -> Unit) {
+private fun SessionPanel(
+    state: LiveState,
+    realNow: Long,
+    onClaude: () -> Unit,
+    onBuyBreak: () -> Unit,
+    onPause: (Boolean) -> Unit,
+    onGiveUp: () -> Unit,
+) {
     val session = state.session ?: return
-    val phase = phaseAt(session, now)
+    val paused = session.pausedAt != null
+    // Paused: the clock stands still (you stay in focus).
+    val now = session.pausedAt?.let { minOf(realNow, it) } ?: realNow
+    val phase = phaseAt(session, realNow)
     Panel {
         Text(
             when {
+                paused -> "GEPAUZEERD · NOG STEEDS IN FOCUS"
                 phase.isBreak && phase.bought -> "GEKOCHTE PAUZE"
                 phase.isBreak -> "BERICHTENPAUZE"
                 phase.rounds > 1 -> "FOCUS · RONDE ${phase.round}/${phase.rounds}"
@@ -314,7 +423,18 @@ private fun SessionPanel(state: LiveState, now: Long, onClaude: () -> Unit, onBu
             modifier = Modifier.fillMaxWidth().height(50.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Bg),
         ) { Text("Open Claude", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
-        if (!phase.isBreak) {
+        if (!phase.isBreak || paused) {
+            if (paused) {
+                Button(
+                    onClick = { onPause(false) },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Bg),
+                ) { Text("Hervatten") }
+            } else {
+                OutlinedButton(onClick = { onPause(true) }, modifier = Modifier.fillMaxWidth()) { Text("Timer pauzeren") }
+            }
+        }
+        if (!phase.isBreak && !paused) {
             OutlinedButton(onClick = onBuyBreak, modifier = Modifier.fillMaxWidth()) { Text("5 min pauze kopen · 3 edelstenen") }
         }
         if (session.pomodoro != null) Text("Sessie klaar over ${clock(session.endsAt - now)}", color = Muted, fontSize = 13.sp)

@@ -62,8 +62,10 @@ def load_config() -> dict:
     config["server"] = config["server"].rstrip("/")
     config.setdefault("lamps", [])
     config.setdefault("plugs", [])
-    config.setdefault("dim_minutes", 30)
-    config.setdefault("plug_off_after_minutes", 7)
+    # The sleep sequence: the lamp dims over the last 15 minutes, and exactly at the bedtime the sockets and then
+    # the lamp go off (the PC has shut itself down 5 minutes before).
+    config.setdefault("dim_minutes", 15)
+    config.setdefault("plug_off_after_minutes", 0)
     config.setdefault("plug_on_at_unlock", True)
     return config
 
@@ -169,8 +171,8 @@ class Home:
                         set_power(ip, False, plug=True)
                     record["plugs_off"] = True
                 if plug_off_at <= now < unlock and not record.get("lamps_off"):
-                    # The light goes last, after the sockets.
-                    time.sleep(2)
+                    # The light goes last, a moment after the sockets.
+                    time.sleep(1)
                     log.info("Bedtime: lamps off")
                     for ip in cfg["lamps"]:
                         set_power(ip, False)
@@ -228,7 +230,8 @@ class Home:
                 self.tick()
             except Exception:
                 log.exception("tick failed")
-            time.sleep(20)
+            # Every 2 seconds, so the power goes off right at the bedtime. WiZ is only contacted when something changes.
+            time.sleep(2)
 
     def stream_loop(self) -> None:
         """Server-Sent Events from /api/stream; reconnects by itself."""

@@ -1,25 +1,25 @@
 import { z } from "zod";
-import { caller, unauthorized } from "@/lib/auth";
+import { caller, unauthorized, withDeviceCors } from "@/lib/auth";
 import { giveUp, startSession } from "@/lib/live";
 import { parseSites } from "@/lib/sites";
 
 const StartBody = z.object({
   mode: z.enum(["pc", "desk"]),
-  minutes: z.number().int().min(1).max(600),
+  minutes: z.number().int().min(1).max(1440),
   task: z.string().max(200).default(""),
   allowedSites: z.union([z.string().max(2000), z.array(z.string().max(300)).max(20)]).default([]),
   /** Rounds of focus with a message break in between. With this, `minutes` is ignored. */
   pomodoro: z
     .object({
-      workMinutes: z.number().int().min(5).max(120),
-      breakMinutes: z.number().int().min(1).max(30),
-      rounds: z.number().int().min(1).max(12),
+      workMinutes: z.number().int().min(1).max(1440),
+      breakMinutes: z.number().int().min(1).max(1440),
+      rounds: z.number().int().min(1).max(50),
     })
     .nullish(),
 });
 
 /** Start a session. From the web app, but also from the Stream Deck or the phone with a device token. */
-export async function POST(request: Request) {
+async function handle(request: Request) {
   if (!(await caller(request))) return unauthorized();
   const body = StartBody.safeParse(await request.json().catch(() => null));
   if (!body.success) return Response.json({ error: "Invalid input", issues: body.error.issues }, { status: 400 });
@@ -40,4 +40,8 @@ export async function DELETE(request: Request) {
   if (!(await caller(request))) return unauthorized();
   const reason = new URL(request.url).searchParams.get("reason") === "left_app" ? "left_app" : "gave_up";
   return Response.json(await giveUp(reason));
+}
+
+export async function POST(request: Request) {
+  return withDeviceCors(request, await handle(request));
 }

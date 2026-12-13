@@ -1,6 +1,6 @@
 import "server-only";
 import { EventEmitter } from "node:events";
-import { and, desc, eq, lte } from "drizzle-orm";
+import { and, desc, eq, lte, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import { focusSessions, type EndReason, type Mode } from "@/db/schema";
 import { currentBedtime, type BedtimeLive } from "./bedtime";
@@ -23,8 +23,10 @@ export type LiveState = {
     endsAt: string;
     plannedMinutes: number;
     pomodoro: PomodoroPlan | null;
-    /** Breaks bought with gems. `endsAt` already includes them. */
-    pauses: { at: string; minutes: number }[];
+    /** Breaks bought with gems and past holds. `endsAt` already includes them. */
+    pauses: { at: string; minutes: number; hold?: boolean }[];
+    /** On hold right now: the timer stands still from this moment, the lock stays on. */
+    pausedAt: string | null;
     /** Focus or message break right now (with Pomodoro), so devices know what to lock. */
     phase: { kind: Phase["kind"]; round: number; rounds: number; endsAt: string; bought?: boolean };
   };
@@ -49,7 +51,7 @@ async function finishExpired() {
   const done = await db
     .update(focusSessions)
     .set({ result: "completed", endedAt: focusSessions.endsAt })
-    .where(and(eq(focusSessions.result, "running"), lte(focusSessions.endsAt, new Date())))
+    .where(and(eq(focusSessions.result, "running"), lte(focusSessions.endsAt, new Date()), isNull(focusSessions.pausedAt)))
     .returning({ id: focusSessions.id });
   return done.length > 0;
 }
@@ -69,7 +71,7 @@ export async function getState(): Promise<LiveState> {
       running.workMinutes && running.breakMinutes !== null && running.rounds
         ? { workMinutes: running.workMinutes, breakMinutes: running.breakMinutes, rounds: running.rounds }
         : null;
-    const phase = phaseAt(running.startedAt.getTime(), running.endsAt.getTime(), pomodoro, Date.now(), toPauses(running.pauses));
+    const phase = phaseAt(running.startedAt.getTime(), running.endsAt.getTime(), pomodoro, Date.now(), toPauses(running.pauses), running.pausedAt?.getTime() ?? null);
     session = {
       id: running.id,
       mode: running.mode,
@@ -80,6 +82,7 @@ export async function getState(): Promise<LiveState> {
       plannedMinutes: running.plannedMinutes,
       pomodoro,
       pauses: running.pauses ?? [],
+      pausedAt: running.pausedAt?.toISOString() ?? null,
       phase: { kind: phase.kind, round: phase.round, rounds: phase.rounds, endsAt: new Date(phase.endsAt).toISOString(), bought: phase.bought },
     };
   }
@@ -133,7 +136,7 @@ export async function broadcast() {
 function scheduleEnd(state: LiveState) {
   if (globalForBus.lockdownTimer) clearTimeout(globalForBus.lockdownTimer);
   const { bedtime, session } = state;
-  const moments = [session?.phase.endsAt, session?.endsAt, bedtime.warnAt, bedtime.targetAt, bedtime.unlockAt]
+  const moments = [session?.phase.endsAt, session?.endsAt, bedtime.warnAt, bedtime.lockAt, bedtime.shutdownAt, bedtime.targetAt, bedtime.unlockAt]
     .filter((t): t is string => Boolean(t))
     .map((t) => new Date(t).getTime())
     .filter((t) => t > Date.now());
@@ -181,6 +184,7 @@ export async function buyBreak() {
   const s = state.session;
   if (!s) return { error: "No session running" as const };
   if (s.phase.kind === "break") return { error: "You're already on a break" as const };
+  if (s.pausedAt) return { error: "Resume the session first" as const };
   if (state.bedtime.phase === "locked") return { error: "Not during bedtime" as const };
   const unpaid = await spendBreakGems();
   if (unpaid) return { error: unpaid };
@@ -194,6 +198,36 @@ export async function buyBreak() {
     })
     .where(eq(focusSessions.id, s.id));
   return { state: await broadcast(), gems: BREAK_GEMS };
+}
+
+/**
+ * Pause or resume. Paused, the timer stands still but you stay in focus (the lock stays on). On resume the session
+ * (and its Pomodoro plan) moves on by however long it was paused.
+ */
+export async function setPaused(paused: boolean) {
+  await finishExpired();
+  const state = await getState();
+  const s = state.session;
+  if (!s) return { error: "No session running" as const };
+  const [row] = await db.select().from(focusSessions).where(eq(focusSessions.id, s.id));
+  const now = new Date();
+  if (paused) {
+    if (row.pausedAt) return { state };
+    if (s.phase.kind === "break") return { error: "Pausing is for focus time, not breaks" as const };
+    await db.update(focusSessions).set({ pausedAt: now }).where(eq(focusSessions.id, s.id));
+  } else {
+    if (!row.pausedAt) return { state };
+    const ms = now.getTime() - row.pausedAt.getTime();
+    await db
+      .update(focusSessions)
+      .set({
+        pausedAt: null,
+        pauses: [...(row.pauses ?? []), { at: row.pausedAt.toISOString(), minutes: ms / 60_000, hold: true }],
+        endsAt: new Date(row.endsAt.getTime() + ms),
+      })
+      .where(eq(focusSessions.id, s.id));
+  }
+  return { state: await broadcast() };
 }
 
 /** Stopping early counts as giving up, just like a dead tree in Forest. `left_app`: the phone app was left. */

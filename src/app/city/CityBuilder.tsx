@@ -182,7 +182,7 @@ export function CityBuilder({ initial }: { initial: CityData }) {
               <button
                 key={w}
                 onClick={() => setWeather(w)}
-                className={`rounded-lg border px-2.5 py-1 text-xs capitalize transition ${
+                className={`rounded-lg border px-3 py-1.5 text-sm capitalize transition ${
                   weather === w ? "border-accent-400 bg-accent-400/15 text-accent-100" : "border-zinc-700 text-zinc-400 hover:border-zinc-500"
                 }`}
               >

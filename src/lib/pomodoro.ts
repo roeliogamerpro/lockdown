@@ -9,8 +9,11 @@
 
 export type PomodoroPlan = { workMinutes: number; breakMinutes: number; rounds: number };
 
-/** A bought break: starts at `at` (ms), lasts `ms`. */
-export type Pause = { at: number; ms: number };
+/**
+ * A bought break (the lock lifts) or a hold (paused: the timer stood still, the lock stayed on): from `at` (ms) for
+ * `ms`. Both move the rest of the session on by that much.
+ */
+export type Pause = { at: number; ms: number; hold?: boolean };
 
 export type Phase = {
   kind: "work" | "break";
@@ -48,7 +51,16 @@ function planPhase(startedAt: number, endsAt: number, plan: PomodoroPlan | null,
  * The phase at `now` (ms) for a session that started at `startedAt` and ends at `endsAt` (bought breaks included).
  * Without a plan: one long focus block.
  */
-export function phaseAt(startedAt: number, endsAt: number, plan: PomodoroPlan | null, now: number, pauses: Pause[] = []): Phase {
+export function phaseAt(
+  startedAt: number,
+  endsAt: number,
+  plan: PomodoroPlan | null,
+  now: number,
+  pauses: Pause[] = [],
+  /** Paused right now: time stands still at this moment. */
+  pausedAt: number | null = null,
+): Phase {
+  if (pausedAt !== null) now = Math.min(now, pausedAt);
   const sorted = [...pauses].sort((a, b) => a.at - b.at);
   const total = sorted.reduce((sum, p) => sum + p.ms, 0);
   // Time is "shifted" by every pause that is already over: the plan runs on the time spent outside pauses.
@@ -57,6 +69,7 @@ export function phaseAt(startedAt: number, endsAt: number, plan: PomodoroPlan | 
     if (now < p.at) break;
     if (now < p.at + p.ms) {
       const base = planPhase(startedAt, endsAt - total, plan, p.at - shift);
+      if (p.hold) return { ...base, startsAt: base.startsAt + shift, endsAt: base.endsAt + shift + p.ms };
       return { kind: "break", round: base.round, rounds: base.rounds, startsAt: p.at, endsAt: p.at + p.ms, bought: true };
     }
     shift += p.ms;
@@ -65,5 +78,5 @@ export function phaseAt(startedAt: number, endsAt: number, plan: PomodoroPlan | 
   return { ...v, startsAt: v.startsAt + shift, endsAt: v.endsAt + shift };
 }
 
-export const toPauses = (list: { at: string; minutes: number }[] | undefined | null): Pause[] =>
-  (list ?? []).map((p) => ({ at: new Date(p.at).getTime(), ms: p.minutes * 60_000 }));
+export const toPauses = (list: { at: string; minutes: number; hold?: boolean }[] | undefined | null): Pause[] =>
+  (list ?? []).map((p) => ({ at: new Date(p.at).getTime(), ms: Math.round(p.minutes * 60_000), hold: p.hold }));

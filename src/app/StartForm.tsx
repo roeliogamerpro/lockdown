@@ -9,13 +9,18 @@ const SITES_KEY = "lockdown.sites";
 
 export function StartForm() {
   const [mode, setMode] = useState<"pc" | "desk">("desk");
-  const [minutes, setMinutes] = useState(45);
+  // Kept as typed, so "25" can be typed without the field jumping to a minimum after the "2".
+  const [minutesText, setMinutesText] = useState("45");
   const [task, setTask] = useState("");
   const [sites, setSites] = useState("");
   const [pomodoro, setPomodoro] = useState(true);
   const [rounds, setRounds] = useState(2);
-  const [workMinutes, setWorkMinutes] = useState(30);
-  const [breakMinutes, setBreakMinutes] = useState(5);
+  const [workText, setWorkText] = useState("30");
+  const [breakText, setBreakText] = useState("5");
+  const whole = (text: string) => (/^\d+$/.test(text.trim()) ? Number(text) : NaN);
+  const minutes = whole(minutesText);
+  const workMinutes = whole(workText);
+  const breakMinutes = whole(breakText);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -28,8 +33,14 @@ export function StartForm() {
 
   async function start(e: React.FormEvent) {
     e.preventDefault();
-    setBusy(true);
     setError("");
+    // Anything goes, as long as it's a whole number above zero.
+    const numbers = pomodoro ? [workMinutes, breakMinutes] : [minutes];
+    if (numbers.some((n) => !(n > 0))) {
+      setError("Fill in a whole number of minutes above 0");
+      return;
+    }
+    setBusy(true);
     const res = await fetch("/api/session", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -101,29 +112,27 @@ export function StartForm() {
             ))}
             <span className="ml-auto flex items-center gap-1 text-xs text-zinc-400">
               <input
-                type="number"
-                min={5}
-                max={120}
+                inputMode="numeric"
                 className="input w-16 px-2"
-                value={workMinutes}
-                onChange={(e) => setWorkMinutes(Math.max(5, Math.min(120, Number(e.target.value) || 5)))}
+                value={workText}
+                onChange={(e) => setWorkText(e.target.value)}
                 aria-label="Focus minutes per round"
               />
               +
               <input
-                type="number"
-                min={1}
-                max={30}
+                inputMode="numeric"
                 className="input w-14 px-2"
-                value={breakMinutes}
-                onChange={(e) => setBreakMinutes(Math.max(1, Math.min(30, Number(e.target.value) || 1)))}
+                value={breakText}
+                onChange={(e) => setBreakText(e.target.value)}
                 aria-label="Break minutes"
               />
               min
             </span>
           </div>
           <p className="mt-1.5 text-xs text-zinc-500">
-            {totalMinutes({ workMinutes, breakMinutes, rounds })} min in total, {rounds * workMinutes} min of focus.
+            {workMinutes > 0 && breakMinutes > 0
+              ? `${totalMinutes({ workMinutes, breakMinutes, rounds })} min in total, ${rounds * workMinutes} min of focus.`
+              : "Fill in whole minutes above 0."}
           </p>
         </div>
       ) : (
@@ -134,19 +143,17 @@ export function StartForm() {
               <button
                 key={p}
                 type="button"
-                onClick={() => setMinutes(p)}
+                onClick={() => setMinutesText(String(p))}
                 className={`btn ${minutes === p ? "bg-zinc-100 text-zinc-900" : "border border-zinc-700 text-zinc-300 hover:bg-zinc-800"}`}
               >
                 {p} min
               </button>
             ))}
             <input
-              type="number"
-              min={1}
-              max={600}
+              inputMode="numeric"
               className="input w-24"
-              value={minutes}
-              onChange={(e) => setMinutes(Math.max(1, Math.min(600, Number(e.target.value) || 1)))}
+              value={minutesText}
+              onChange={(e) => setMinutesText(e.target.value)}
               aria-label="Minutes"
             />
           </div>
